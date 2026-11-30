@@ -16,7 +16,7 @@ La clienta escribe nombre + celular, ve su cita, elige otro horario libre (misma
 2. **Compartir cada calendario** con el `client_email` de esa cuenta (Configuración del calendario > Compartir con personas) con permiso *Hacer cambios en eventos*.
 3. **Secreto** en Supabase: `supabase secrets set GOOGLE_SERVICE_ACCOUNT_JSON="$(cat clave.json)"`
 4. **Migración**: ejecutar `supabase/migrations/037_agenda_self_service.sql`.
-5. **Calendar ID y horarios**: por cada sucursal, en `agenda_sucursales` poner `calendar_id` (Configuración del calendario > Integrar calendario > ID) y ajustar `horario` (clave = día de la semana, 0=domingo; valor = `["apertura","cierre"]`; día ausente = cerrado). Horario actual de todas: L–V 10–19, sáb 9–15, domingo cerrado.
+5. **Calendar ID y horarios**: por cada sucursal, en `agenda_sucursales` poner `calendar_id` (Configuración del calendario > Integrar calendario > ID) y ajustar `horario` (clave = día de la semana, 0=domingo; valor = `["apertura","cierre"]`; día ausente = cerrado). Horario actual de todas (corregido el 30-nov-2026; antes quedó el valor por defecto 10–19 y marcaba falsos horarios especiales): L–V 10–20, sáb 9–15, domingo cerrado.
 6. **Desplegar la función**: `supabase functions deploy agenda-publica`
 7. **Frontend**: desplegar en Vercel (el `vercel.json` ya reescribe `/agendar/:slug`).
 
