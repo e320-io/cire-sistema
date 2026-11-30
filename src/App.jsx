@@ -2523,11 +2523,11 @@ function POS({session,onSwitchSucursal,isAdmin,tema="dark",toggleTema=()=>{}}){
           <div style={{fontSize:"18px",fontWeight:700,letterSpacing:"4px"}}>CIRE</div><div style={{width:"1px",height:"18px",background:light?"rgba(0,0,0,0.1)":"rgba(255,255,255,0.1)"}}/>
           <div style={{display:"flex",alignItems:"center",gap:"8px"}}><div style={{width:"8px",height:"8px",borderRadius:"50%",background:session.color}}/><div style={{fontSize:"13px",color:light?"rgba(26,31,60,0.45)":T.sub,fontWeight:300}}>{session.nombre}</div></div>
           <div style={{display:"flex"}}>
-            {["pos","agenda","confirmar","clientas","historial","preventa","espera","ajustes","bot",...(session.id===1?["reparar"]:[])].filter(v=>!(v==="bot"&&session.noBot)).map(v=><div key={v} className="nav-tab" style={{borderBottomColor:view===v?"#2721E8":"transparent",color:view===v?(light?"#1a1f3c":"#fff"):(light?"rgba(26,31,60,0.45)":T.sub),position:"relative"}}
+            {["pos","agenda","confirmar","clientas","historial","preventa","espera","ajustes",...(puedeEditarCatalogo(session)?["catalogo"]:[]),"bot",...(session.id===1?["reparar"]:[])].filter(v=>!(v==="bot"&&session.noBot)).map(v=><div key={v} className="nav-tab" style={{borderBottomColor:view===v?"#2721E8":"transparent",color:view===v?(light?"#1a1f3c":"#fff"):(light?"rgba(26,31,60,0.45)":T.sub),position:"relative"}}
               onClick={()=>{logActividad(session,`pos:vista`,v);setView(v);setFichaId(null);if(v==="historial"){const hoyStr=hoy();setHistorialFecha(hoyStr);cargarT(session.id,hoyStr);}if(v==="clientas")cargarCli("");}}>
               {v==="agenda"&&notifDatos.length>0&&<span style={{position:"absolute",top:"6px",right:"6px",background:"#f59e0b",color:"#000",fontSize:"9px",fontWeight:800,borderRadius:"50%",width:"16px",height:"16px",display:"flex",alignItems:"center",justifyContent:"center",lineHeight:1}}>{notifDatos.length}</span>}
               {v==="espera"&&esperaPend>0&&<span style={{position:"absolute",top:"6px",right:"6px",background:"#ef4444",color:"#fff",fontSize:"9px",fontWeight:800,borderRadius:"50%",width:"16px",height:"16px",display:"flex",alignItems:"center",justifyContent:"center",lineHeight:1}}>{esperaPend}</span>}
-              {v==="pos"?"Punto de Venta":v==="agenda"?"📅 Agenda":v==="confirmar"?"📲 Confirmar":v==="clientas"?"👤 Clientas":v==="preventa"?"🔥 Preventa":v==="espera"?"⏳ Espera":v==="ajustes"?"⚙ Ajustes":v==="bot"?"💬 Bot WhatsApp":v==="reparar"?"🔧 Reparar":"Historial"}</div>)}
+              {v==="pos"?"Punto de Venta":v==="agenda"?"📅 Agenda":v==="confirmar"?"📲 Confirmar":v==="clientas"?"👤 Clientas":v==="preventa"?"🔥 Preventa":v==="espera"?"⏳ Espera":v==="ajustes"?"⚙ Ajustes":v==="catalogo"?"🏷 Catálogo":v==="bot"?"💬 Bot WhatsApp":v==="reparar"?"🔧 Reparar":"Historial"}</div>)}
           </div>
         </div>
         <div style={{display:"flex",alignItems:"center",gap:"12px"}}>
@@ -2584,6 +2584,7 @@ function POS({session,onSwitchSucursal,isAdmin,tema="dark",toggleTema=()=>{}}){
         </div>)}
 
       {view==="ajustes"&&<AjustesTerminales session={session}/>}
+      {view==="catalogo"&&puedeEditarCatalogo(session)&&<CatalogoAdmin session={session}/>}
       {view==="confirmar"&&<ConfirmacionesManana session={sessionRec}/>}
       {view==="bot"&&<div style={{flex:1,padding:"16px 20px",display:"flex",flexDirection:"column",minHeight:0,overflow:"hidden"}}><BotWhatsApp session={session}/></div>}
 
