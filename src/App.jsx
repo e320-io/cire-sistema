@@ -6614,7 +6614,7 @@ function Dashboard({session=null,onLogout,sucursalesFiltro=null,sucursalesPropia
             })}
           </div>
 
-          <VentasDiaMes mesY={mesY} mesM={mesM} hoy={hoy()}/>
+          <VentasDiaMes mesY={mesY} mesM={mesM} hoy={hoy()} historial={historialMensual}/>
 
           <ServicioPorAnio mesY={mesY} mesM={mesM}/>
 

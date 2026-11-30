@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
-import { LineChart, Line, ReferenceDot, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
+import { ComposedChart, Area, Line, ReferenceDot, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 import { useT } from "../../lib/theme.jsx";
 import { fetchZettleRaw } from "../../lib/zettle.js";
 import { supabase } from "../../lib/supabase.js";
@@ -12,7 +12,12 @@ const k$ = (n) => (n >= 1000 ? `$${Math.round(n / 1000)}k` : `$${Math.round(n)}`
 const $ = (n) => `$${Math.round(n).toLocaleString("es-MX")}`;
 
 // mesY/mesM: mes del selector de periodo del Resumen. hoy: "YYYY-MM-DD" (CDMX).
-export default function VentasDiaMes({ mesY, mesM, hoy }) {
+const META_PCT = 0.2; // meta = mejor mismo mes de los últimos 3 años, por sucursal, +20%
+const COLOR_META = "#d97706", COLOR_PRON = "#6b7280";
+const mediana = (a) => { const o = [...a].sort((x, y) => x - y); const m = o.length >> 1; return o.length % 2 ? o[m] : (o[m - 1] + o[m]) / 2; };
+
+// historial: [{mes:"YYYY-MM", [sucursal]: venta}] (el mismo que usa el comparativo de sucursales)
+export default function VentasDiaMes({ mesY, mesM, hoy, historial = [] }) {
   const { T, light } = useT();
   const [tickets, setTickets] = useState([]);
   const [cargando, setCargando] = useState(true);
@@ -72,7 +77,7 @@ export default function VentasDiaMes({ mesY, mesM, hoy }) {
   const sucursales = useMemo(() => [...new Set(tickets.map((t) => t.sucursal))].filter(Boolean).sort(), [tickets]);
 
   // Series por año: arreglo [{dia, [año]: valor}]
-  const { data, series, resumen } = useMemo(() => {
+  const { data, series, resumen, esc } = useMemo(() => {
     const porAnio = {};
     anios.forEach((a) => { porAnio[a] = { vals: Array(diasMes + 1).fill(0), tiene: false, ultimo: 0 }; });
     tickets.forEach((t) => {
@@ -87,6 +92,56 @@ export default function VentasDiaMes({ mesY, mesM, hoy }) {
     const hoyMes = hoy.slice(0, 7) === `${mesY}-${mm}`;
     const limiteActual = hoyMes ? Number(hoy.slice(8, 10)) : diasMes;
     const series = anios.filter((a) => porAnio[a].tiene);
+    const diaCorte0 = Math.min(limiteActual, porAnio[mesY].ultimo || 0);
+
+    // Escenarios por sucursal: meta (mejor mismo mes +20%) y pronóstico (mismo mes del año pasado × tendencia 2026/2025).
+    // Ambos se reparten por día con la forma de curva del mejor año de esa sucursal.
+    const pad = (n) => String(n).padStart(2, "0");
+    const curYM = hoy.slice(0, 7);
+    const histDe = (ym, s) => historial.find((h) => h.mes === ym)?.[s];
+    const sucEsc = suc === "Todas" ? [...new Set(tickets.map((t) => t.sucursal))].filter(Boolean) : [suc];
+    const metaCum = Array(diasMes + 1).fill(0), pronCum = Array(diasMes + 1).fill(0);
+    let hayMeta = false, hayPron = false;
+    sucEsc.forEach((sc) => {
+      let mejor = null;
+      [mesY - 3, mesY - 2, mesY - 1].forEach((a) => {
+        const vals = Array(diasMes + 1).fill(0);
+        tickets.forEach((t) => { if (t.sucursal !== sc || Number(t.fecha.slice(0, 4)) !== a) return; vals[Number(t.fecha.slice(8, 10))] += tickMode ? 1 : Number(t.total) || 0; });
+        const tot = vals.reduce((x, y) => x + y, 0);
+        if (tot > 0 && (!mejor || tot > mejor.tot)) mejor = { tot, vals };
+      });
+      if (!mejor) return;
+      hayMeta = true;
+      let pron = null;
+      const base = tickMode ? 0 : histDe(`${mesY - 1}-${mm}`, sc);
+      if (base > 0) {
+        const ratios = [];
+        for (let i = 1; i <= 18 && ratios.length < 6; i++) {
+          const d = new Date(mesY, mesM - 1 - i, 1);
+          const ym = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+          if (ym >= curYM) continue; // solo meses completos
+          const act = histDe(ym, sc), ant = histDe(`${d.getFullYear() - 1}-${pad(d.getMonth() + 1)}`, sc);
+          if (act > 0 && ant > 0) ratios.push(act / ant);
+        }
+        if (ratios.length >= 3) pron = base * mediana(ratios);
+      }
+      let r = 0;
+      mejor.vals.forEach((v, d) => {
+        if (d === 0) return;
+        r += v;
+        const f = r / mejor.tot;
+        metaCum[d] += mejor.tot * (1 + META_PCT) * f;
+        if (pron != null) pronCum[d] += pron * f;
+      });
+      if (pron != null) hayPron = true;
+    });
+    const metaTotal = hayMeta ? metaCum[diasMes] : 0;
+    const pronTotal = hayPron ? pronCum[diasMes] : 0;
+    // Ritmo en vivo: lo llevado hasta hoy, proyectado con la misma curva de la meta
+    const actualCorte = porAnio[mesY].vals.slice(1, diaCorte0 + 1).reduce((x, y) => x + y, 0);
+    let ritmoCierre = 0;
+    if (hoyMes && hayMeta && diaCorte0 >= 3 && actualCorte > 0 && metaCum[diaCorte0] > 0) ritmoCierre = actualCorte / (metaCum[diaCorte0] / metaTotal);
+    const valorEsc = (cumArr, d) => (acum ? cumArr[d] : cumArr[d] - cumArr[d - 1]);
     const data = [];
     for (let d = 1; d <= diasMes; d++) {
       const row = { dia: d };
@@ -96,6 +151,13 @@ export default function VentasDiaMes({ mesY, mesM, hoy }) {
         if (acum) v = porAnio[a].vals.slice(1, d + 1).reduce((s, x) => s + x, 0);
         row[a] = v;
       });
+      if (hayMeta) row.meta = valorEsc(metaCum, d);
+      if (hayPron) row.pron = valorEsc(pronCum, d);
+      if (hayPron && acum) row.banda = [row.pron, row.meta];
+      if (ritmoCierre && d >= diaCorte0) {
+        const f = (x) => (metaCum[x] / metaTotal) * ritmoCierre;
+        row.ritmo = acum ? f(d) : d === diaCorte0 ? null : f(d) - f(d - 1);
+      }
       data.push(row);
     }
     // Resumen (siempre sobre el acumulado): día de corte, comparación contra cada año y cierre estimado
@@ -111,8 +173,8 @@ export default function VentasDiaMes({ mesY, mesM, hoy }) {
       const base = cum[mesY][diaCorte];
       proy = { min: base * Math.min(...ratios), max: base * Math.max(...ratios), años: ratios.length };
     }
-    return { data, series, resumen: { diaCorte, actual: cum[mesY][diaCorte], comps, proy, hoyMes }, cum };
-  }, [tickets, suc, acum, tickMode, mesY, mm, diasMes, hoy]);
+    return { data, series, resumen: { diaCorte, actual: cum[mesY][diaCorte], comps, proy, hoyMes }, cum, esc: { metaTotal, pronTotal, ritmoCierre, diaCorte: diaCorte0 } };
+  }, [tickets, suc, acum, tickMode, mesY, mm, diasMes, hoy, historial]);
 
   const fmtVal = (v) => (tickMode ? `${Math.round(v)}` : $(v));
   const fmtCorto = (v) => (tickMode ? `${Math.round(v)}` : k$(v));
@@ -128,6 +190,12 @@ export default function VentasDiaMes({ mesY, mesM, hoy }) {
     return (
       <div style={{ background: "#fff", border: `1px solid ${T.div}`, borderRadius: 10, padding: "10px 12px", fontSize: 12, boxShadow: "0 4px 14px rgba(0,0,0,.12)", color: "#1a1a2e" }}>
         <div style={{ fontWeight: 700, marginBottom: 6 }}>Día {label}{acum ? " · acumulado" : ""}</div>
+        {[["meta", "Meta", COLOR_META], ["ritmo", "Ritmo en vivo", COLORES_ANIO[3]], ["pron", "Pronóstico", COLOR_PRON]].filter(([k]) => porA[k] != null).map(([k, l, c]) => (
+          <div key={k} style={{ display: "flex", justifyContent: "space-between", gap: 18, padding: "1px 0", color: "#555" }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><span style={{ width: 9, height: 9, borderRadius: 2, background: c }} />{l}</span>
+            <span>{fmtVal(porA[k])}</span>
+          </div>
+        ))}
         {orden.map((a) => (
           <div key={a} style={{ display: "flex", justifyContent: "space-between", gap: 18, fontWeight: a === mesY ? 700 : 400, padding: "1px 0" }}>
             <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
@@ -190,6 +258,13 @@ export default function VentasDiaMes({ mesY, mesM, hoy }) {
           )}
         </div>
       )}
+      {esc.metaTotal > 0 && (
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "6px 18px", padding: "10px 14px", marginBottom: "14px", borderRadius: "10px", background: "rgba(217,119,6,0.07)", border: "1px solid rgba(217,119,6,0.22)", fontSize: "13px", color: T.sub }}>
+          <span title="Mejor mismo mes de los últimos 3 años de cada sucursal, más 20%">Meta {mesCorto} {mesY}: <b style={{ color: COLOR_META, fontSize: "18px" }}>{fmtVal(esc.metaTotal)}</b></span>
+          {esc.pronTotal > 0 && <span title={`El mismo mes del año pasado de cada sucursal × cómo van los últimos meses de ${mesY} contra ${mesY - 1} (mediana de hasta 6 meses completos)`}>Pronóstico: <b style={{ color: T.text }}>{fmtVal(esc.pronTotal)}</b></span>}
+          {esc.ritmoCierre > 0 && <span title={`Lo llevado al día ${esc.diaCorte}, proyectado con la curva de la meta`}>Al ritmo de hoy cierras en <b style={{ color: esc.ritmoCierre >= esc.metaTotal ? "#10b981" : T.text }}>{fmtVal(esc.ritmoCierre)}</b> ({Math.round((esc.ritmoCierre / esc.metaTotal) * 100)}% de la meta)</span>}
+        </div>
+      )}
       <div style={{ display: "flex", gap: "12px", flexWrap: "wrap", marginBottom: "12px" }}>
         <div style={grupo}>
           <button style={btn(!acum)} onClick={() => setAcum(false)}>Por día</button>
@@ -214,11 +289,15 @@ export default function VentasDiaMes({ mesY, mesM, hoy }) {
           <div style={{ color: T.faint, fontSize: "13px", padding: "40px 0", textAlign: "center" }}>{cargando ? "Cargando…" : "Sin datos de Zettle para este mes."}</div>
         ) : (
           <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={data} margin={{ top: 8, right: 96, bottom: 0, left: 0 }}>
+            <ComposedChart data={data} margin={{ top: 8, right: 96, bottom: 0, left: 0 }}>
               <CartesianGrid stroke={T.div} vertical={false} />
               <XAxis dataKey="dia" tick={{ fontSize: 11, fill: T.faint }} axisLine={false} tickLine={false} />
               <YAxis tick={{ fontSize: 11, fill: T.faint }} axisLine={false} tickLine={false} width={48} tickFormatter={tickMode ? undefined : k$} />
               <Tooltip content={<TooltipComp />} cursor={{ stroke: T.faint, strokeDasharray: "3 3" }} />
+              {acum && esc.pronTotal > 0 && <Area dataKey="banda" stroke="none" fill={COLOR_META} fillOpacity={0.1} isAnimationActive={false} activeDot={false} tooltipType="none" legendType="none" />}
+              {esc.metaTotal > 0 && <Line type="linear" dataKey="meta" stroke={COLOR_META} strokeWidth={2.6} dot={false} isAnimationActive={false} connectNulls={false} />}
+              {esc.pronTotal > 0 && <Line type="linear" dataKey="pron" stroke={COLOR_PRON} strokeWidth={2.2} strokeDasharray="6 4" dot={false} isAnimationActive={false} connectNulls={false} />}
+              {esc.ritmoCierre > 0 && <Line type="linear" dataKey="ritmo" stroke={COLORES_ANIO[3]} strokeWidth={2.6} strokeDasharray="2 4" dot={false} isAnimationActive={false} connectNulls={false} />}
               {series.map((a) => {
                 const apagada = foco != null && foco !== a;
                 return (
@@ -227,6 +306,10 @@ export default function VentasDiaMes({ mesY, mesM, hoy }) {
                     dot={false} connectNulls={false} isAnimationActive={false} activeDot={{ r: 4 }} />
                 );
               })}
+              {acum && [["Meta", esc.metaTotal, COLOR_META], ["Pronóstico", esc.pronTotal, COLOR_PRON], ["Ritmo", esc.ritmoCierre, COLORES_ANIO[3]]].filter(([, v]) => v > 0).map(([n, v, c]) => (
+                <ReferenceDot key={`esc${n}`} x={diasMes} y={v} r={4} fill={c} stroke="none" ifOverflow="visible"
+                  label={({ viewBox }) => viewBox ? <text x={viewBox.x + 10} y={viewBox.y} dy={4} fontSize={11.5} fontWeight={700} fill={c} stroke={light ? "#faf9f6" : "#12121a"} strokeWidth={4} paintOrder="stroke" strokeLinejoin="round">{`${n} · ${fmtCorto(v)}`}</text> : null} />
+              ))}
               {acum && [mesY, mesY - 1].filter((a) => series.includes(a)).map((a) => {
                 const dia = a === mesY ? Math.max(1, resumen.diaCorte) : diasMes;
                 const v = data[dia - 1]?.[a];
@@ -236,7 +319,7 @@ export default function VentasDiaMes({ mesY, mesM, hoy }) {
                     ifOverflow="visible" label={etiqueta(a, `${a} · ${fmtCorto(v)}`)} />
                 );
               })}
-            </LineChart>
+            </ComposedChart>
           </ResponsiveContainer>
         )}
       </div>
@@ -248,6 +331,9 @@ export default function VentasDiaMes({ mesY, mesM, hoy }) {
             {mesCorto} {a}
           </span>
         ))}
+        {esc.metaTotal > 0 && <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}><span style={{ width: 14, height: 4, borderRadius: 2, background: COLOR_META }} />Meta (mejor {mesCorto} +20%)</span>}
+        {esc.pronTotal > 0 && <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}><span style={{ width: 14, height: 0, borderTop: `3px dashed ${COLOR_PRON}` }} />Pronóstico</span>}
+        {esc.ritmoCierre > 0 && <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}><span style={{ width: 14, height: 0, borderTop: `3px dotted ${COLORES_ANIO[3]}` }} />Ritmo en vivo</span>}
         <span style={{ color: T.faint }}>· pasa el cursor sobre un año para resaltarlo</span>
       </div>
     </div>
