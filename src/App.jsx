@@ -7594,7 +7594,8 @@ export default function App(){
   const[mustChange,setMustChange]=useState(false);
   // Tarjeta de lealtad: token del QR escaneado (también si abrieron /sello/<token> y tuvieron que iniciar sesión)
   const[tokenSello,setTokenSello]=useState(()=>/^\/sello\//.test(rutaLimpia())?tokenDe(rutaLimpia()):null);
-  useEffect(()=>{setCredencialesLealtad(session?.usuario,supaUser?.password_hash);setCredencialesOpiniones(session?.usuario,supaUser?.password_hash);setCredencialesEspera(session?.usuario,supaUser?.password_hash);},[session,supaUser]);
+  // Se fijan durante el render (no en un efecto): los hijos (p. ej. la pantalla de cerrar sesión abierta desde un enlace /sello/...) piden datos en su propio efecto, que corre ANTES que el del padre.
+  setCredencialesLealtad(session?.usuario,supaUser?.password_hash);setCredencialesOpiniones(session?.usuario,supaUser?.password_hash);setCredencialesEspera(session?.usuario,supaUser?.password_hash);
   const[verHoy,setVerHoy]=useState(()=>rutaLimpia()==="/hoy");
   const cerrarHoy=()=>{setVerHoy(false);if(rutaLimpia()==="/hoy")history.replaceState(null,"",PREFIJO_SISTEMA||"/");};
   const cerrarSello=()=>{setTokenSello(null);if(/^\/sello\//.test(rutaLimpia()))history.replaceState(null,"",PREFIJO_SISTEMA||"/");};

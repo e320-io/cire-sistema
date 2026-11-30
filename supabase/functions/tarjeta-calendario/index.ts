@@ -21,6 +21,7 @@ const sb = (path: string, init: RequestInit = {}) =>
 // deno-lint-ignore no-explicit-any
 const rows = async (path: string): Promise<any[]> => { const r = await sb(path); const j = await r.json(); if (!Array.isArray(j)) throw new Error(`REST ${path.split("?")[0]}: ${JSON.stringify(j).slice(0, 200)}`); return j; };
 const URL_BASE = "https://ciredepilacion.com/sistema/r/";
+const URL_SELLO = "https://ciredepilacion.com/sistema/sello/"; // abre directo el panel de recepción (pide iniciar sesión)
 const INI = "🪪 TARJETA CIRE", FIN = "🪪 FIN";
 const DIA = 864e5;
 
@@ -63,7 +64,7 @@ function lineas(c: any, ps: any[], fechaCita: string): string[] {
     if (p.estado === "activo" && p.total && !p.total_supuesto && !p.proxima && p.sellos < p.total) L.push("   ⚠️ Cita abierta: aún sin siguiente sesión agendada");
   }
   if (!c.estricta) L.push("⚠️ Por validar con la clienta (puede faltar o sobrar alguna sesión)");
-  L.push(`Detalle: ${URL_BASE}${c.token}`);
+  L.push(`Recepción · marcar sesión y agendar la siguiente: ${URL_SELLO}${c.token}`);
   L.push(`Calculada el ${bonita(new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" }))} · ${FIN}`);
   return L;
 }
