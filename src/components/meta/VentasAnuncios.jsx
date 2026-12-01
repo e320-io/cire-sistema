@@ -4,6 +4,7 @@ import { useT } from "../../lib/theme.jsx";
 import { COLORES, fmt, hoy } from "../../lib/constantes.js";
 import { supabase } from "../../lib/supabase.js";
 import { SUCURSALES, esperadoVenta } from "./rendimiento.js";
+import { useCatalogo } from "../../lib/catalogo.js";
 
 // Precios de lista de las promos del Buen Fin nov 2026; actualizar cuando cambien.
 export const SERV = {
@@ -14,6 +15,16 @@ export const SERV = {
   "Moldeo (drenaje)": [["Drenaje linfático", 700], ["Otro moldeo", null]],
 };
 const ANTICIPOS = [200, 250]; // anticipo habitual de clienta nueva; el resto se liquida el día de la sesión
+// Categoría con la que cuenta la venta en el ROI de Meta (la tabla solo admite estas 5), según el ítem del catálogo.
+export const categoriaROI = (nombre = "", categoria = "") => {
+  const t = `${categoria} ${nombre}`.toLowerCase();
+  if (/hifu|cire lift/.test(t)) return "HIFU 4D";
+  if (/facial|skin (renew|repair|reset)/.test(t)) return "Facial";
+  if (/moldeo|cire body|cire-na|sculpt|post op|drenaje/.test(t)) return "Moldeo (drenaje)";
+  if (/bikini/.test(t) && !/combo/.test(t)) return "Bikini";
+  return "Láser CC";
+};
+const norm = (x) => String(x || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 export const ORIGEN = ["No sé", "Anuncio de video", "Anuncio de imagen", "Campaña pasada", "Recomendación u otro"];
 
 // Modal para capturar y revisar las ventas del mes que llegaron por anuncios.
@@ -21,29 +32,38 @@ export const ORIGEN = ["No sé", "Anuncio de video", "Anuncio de imagen", "Campa
 export default function VentasAnuncios({ ventas, mes, usuario, onCerrar, onCambio, tablaLista, sucursales = SUCURSALES, sucursalInicial = "", soloHoy = false }) {
   const { T: T0, light } = useT();
   const T = { ...T0, text: light ? "#1a1f3c" : "#fff", bg: T0.dropBg }; // el tema base no define text ni bg
-  const [f, setF] = useState({ nombre: "", sucursal: sucursales.includes(sucursalInicial) ? sucursalInicial : sucursales.length === 1 ? sucursales[0] : "", servicio: "", paquete: "", precio: "", anticipo: "250", fecha: hoy(), origen: "No sé", notas: "" });
+  const [f, setF] = useState({ nombre: "", sucursal: sucursales.includes(sucursalInicial) ? sucursalInicial : sucursales.length === 1 ? sucursales[0] : "", servicio: "", paquete: "", sesiones: "", telefono: "", precio: "", anticipo: "250", fecha: hoy(), origen: "No sé", notas: "" });
   const [msg, setMsg] = useState("");
   const [guardando, setGuardando] = useState(false);
+  const { porCategoria } = useCatalogo();
+  const [q, setQ] = useState("");
+  const [abierta, setAbierta] = useState("");
+  const [elegido, setElegido] = useState(null); // ítem del catálogo elegido (para mostrar precio de lista)
   const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
 
-  const elegirServicio = (s) => setF((x) => ({ ...x, servicio: s, paquete: "", precio: "" }));
-  const elegirPaquete = (p) => {
-    const precio = (SERV[f.servicio] || []).find((x) => x[0] === p)?.[1];
-    setF((x) => ({ ...x, paquete: p, precio: precio != null ? String(precio) : x.precio }));
+  const elegirItem = (it, cat) => {
+    setElegido(it);
+    setF((x) => ({ ...x, servicio: categoriaROI(it.nombre, cat), paquete: it.nombre, sesiones: it.sesiones != null ? String(it.sesiones) : "", precio: String(it.precioPromo ?? it.precio ?? "") }));
   };
+  const manual = () => { setElegido(null); setF((x) => ({ ...x, servicio: x.servicio || "Láser CC", paquete: "", sesiones: "", precio: "" })); };
+  const catalogo = porCategoria.filter((g) => g.categoria !== "Productos" && g.categoria !== "Empieza aquí");
+  const busca = norm(q).trim();
+  const grupos = busca ? catalogo.map((g) => ({ ...g, items: g.items.filter((i) => norm(i.nombre).includes(busca) || norm(g.categoria).includes(busca)) })).filter((g) => g.items.length) : catalogo;
 
   const guardar = async () => {
     const anticipo = Number(f.anticipo), precio = Number(f.precio);
-    if (!f.nombre.trim() || !f.sucursal || !f.servicio || !f.paquete || !(anticipo > 0) || !(precio > 0)) { setMsg("Completa nombre, sucursal, servicio, paquete, precio y anticipo."); return; }
+    if (!f.nombre.trim() || !f.sucursal || !f.servicio || !f.paquete.trim() || !(anticipo > 0) || !(precio > 0)) { setMsg("Completa nombre, sucursal, servicio, precio y anticipo."); return; }
+    const tel = f.telefono.replace(/\D/g, "");
+    if (tel && tel.length < 10) { setMsg("El teléfono debe tener 10 dígitos."); return; }
     if (f.origen === "Campaña pasada" && !f.notas.trim()) { setMsg("Anota de qué campaña pasada llegó la clienta."); return; }
     if (anticipo > precio) { setMsg("El anticipo no puede ser mayor al precio."); return; }
     // Se toma como liquidada desde la captura; si no viene, se cambia a "No vino" en el resumen (queda el anticipo).
     setGuardando(true); setMsg("");
-    const { error } = await supabase.from("ventas_anuncios").insert([{ nombre_clienta: f.nombre.trim(), fecha: f.fecha, sucursal: f.sucursal, servicio: f.servicio, paquete: f.paquete, origen: f.origen, notas: f.origen === "Campaña pasada" ? f.notas.trim() : "", monto: precio, anticipo, precio_total: precio, liquidado: true, estado: "liquidada", fecha_liquidacion: f.fecha, creado_por: usuario || null }]);
+    const { error } = await supabase.from("ventas_anuncios").insert([{ nombre_clienta: f.nombre.trim(), fecha: f.fecha, sucursal: f.sucursal, servicio: f.servicio, paquete: f.paquete.trim(), ...(f.sesiones ? { sesiones: Number(f.sesiones) } : {}), ...(tel ? { telefono: tel.slice(-10) } : {}), origen: f.origen, notas: f.notas.trim(), monto: precio, anticipo, precio_total: precio, liquidado: true, estado: "liquidada", fecha_liquidacion: f.fecha, creado_por: usuario || null }]);
     setGuardando(false);
     if (error) { setMsg(`No se guardó: ${error.message}`); return; }
     setMsg("✓ Venta guardada");
-    setF((x) => ({ ...x, nombre: "", paquete: "", precio: "", notas: "" }));
+    setElegido(null); setQ(""); setF((x) => ({ ...x, nombre: "", telefono: "", servicio: "", paquete: "", sesiones: "", precio: "", notas: "" }));
     onCambio();
   };
   const borrar = async (id) => {
@@ -66,17 +86,42 @@ export default function VentasAnuncios({ ventas, mes, usuario, onCerrar, onCambi
           <button className="btn-ghost" style={{ padding: "4px 10px", fontSize: "12px" }} onClick={onCerrar}>✕</button>
         </div>
 
-        {!tablaLista && <div style={{ marginTop: "12px", padding: "10px 12px", borderRadius: "8px", background: "rgba(240,192,64,0.12)", color: "#c99a00", fontSize: "12px", lineHeight: 1.5 }}>Falta crear la tabla en Supabase: ejecuta <b>029_ventas_anuncios.sql</b> y <b>030_ventas_anuncios_anticipo.sql</b> (en supabase/migrations) en el SQL Editor.</div>}
+        {!tablaLista && <div style={{ marginTop: "12px", padding: "10px 12px", borderRadius: "8px", background: "rgba(240,192,64,0.12)", color: "#c99a00", fontSize: "12px", lineHeight: 1.5 }}>Falta crear la tabla en Supabase: ejecuta <b>029_ventas_anuncios.sql</b>, <b>030_ventas_anuncios_anticipo.sql</b> y <b>051_ventas_anuncios_telefono_sesiones.sql</b> (en supabase/migrations) en el SQL Editor.</div>}
 
         {etiqueta("NOMBRE DE LA CLIENTA")}
         <input style={campo} value={f.nombre} onChange={(e) => set("nombre", e.target.value)} placeholder="Nombre y apellido" autoComplete="off" />
+        {etiqueta("TELÉFONO / WHATSAPP (10 DÍGITOS)")}
+        <input style={campo} value={f.telefono} onChange={(e) => set("telefono", e.target.value)} placeholder="5512345678" inputMode="tel" autoComplete="off" />
         {etiqueta("SUCURSAL")}
         <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>{sucursales.map((s) => <button key={s} style={chip(f.sucursal === s, COLORES[s])} onClick={() => set("sucursal", s)}>{s}</button>)}</div>
-        {etiqueta("SERVICIO")}
-        <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>{Object.keys(SERV).map((s) => <button key={s} style={chip(f.servicio === s, "#2721E8")} onClick={() => elegirServicio(s)}>{s}</button>)}</div>
+        {etiqueta("SERVICIO (CATÁLOGO)")}
+        <input style={campo} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar: axilas, bikini, piernas, facial…" autoComplete="off" />
+        <div style={{ maxHeight: "230px", overflowY: "auto", marginTop: "8px", border: `1px solid ${T.div}`, borderRadius: "10px" }}>
+          {grupos.length === 0 && <div style={{ padding: "12px", fontSize: "12px", color: T.faint }}>No hay coincidencias. Usa “Otro (capturar a mano)”.</div>}
+          {grupos.map((g) => {
+            const abre = !!busca || abierta === g.categoria;
+            return (
+              <div key={g.categoria}>
+                <button onClick={() => setAbierta(abre && !busca ? "" : g.categoria)} style={{ display: "flex", justifyContent: "space-between", width: "100%", padding: "8px 12px", background: "transparent", border: "none", borderBottom: `1px solid ${T.div}`, color: T.text, fontFamily: "inherit", fontSize: "12px", fontWeight: 700, cursor: "pointer", textAlign: "left" }}><span>{g.categoria}</span><span>{abre ? "–" : "+"}</span></button>
+                {abre && g.items.map((i) => (
+                  <button key={i.nombre} onClick={() => elegirItem(i, g.categoria)} style={{ display: "flex", justifyContent: "space-between", gap: "8px", width: "100%", padding: "7px 12px 7px 20px", background: elegido?.nombre === i.nombre ? "rgba(39,33,232,0.14)" : "transparent", border: "none", borderBottom: `1px solid ${T.div}`, color: T.text, fontFamily: "inherit", fontSize: "12px", cursor: "pointer", textAlign: "left" }}>
+                    <span>{i.nombre}</span>
+                    <span style={{ whiteSpace: "nowrap", color: T.sub }}>{i.precioPromo != null && i.precioPromo !== i.precio ? <><b style={{ color: "#10b981" }}>{fmt(i.precioPromo)}</b> <s>{fmt(i.precio)}</s></> : <b>{fmt(i.precio)}</b>}</span>
+                  </button>
+                ))}
+              </div>
+            );
+          })}
+        </div>
+        <button style={{ ...chip(!elegido && !!f.servicio, "#2721E8"), marginTop: "8px" }} onClick={manual}>Otro (capturar a mano)</button>
         {f.servicio && <>
-          {etiqueta("PAQUETE O TRATAMIENTO")}
-          <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>{SERV[f.servicio].map(([p, pr]) => <button key={p} style={chip(f.paquete === p, "#2721E8")} onClick={() => elegirPaquete(p)}>{p}{pr ? ` · ${fmt(pr)}` : ""}</button>)}</div>
+          {etiqueta("PAQUETE Y SESIONES (EDITABLES)")}
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 90px", gap: "10px" }}>
+            <input style={campo} value={f.paquete} onChange={(e) => set("paquete", e.target.value)} placeholder="Nombre del paquete" />
+            <input style={campo} type="number" inputMode="numeric" min="1" value={f.sesiones} onChange={(e) => set("sesiones", e.target.value)} placeholder="Sesiones" />
+          </div>
+          {etiqueta("CUENTA EN EL ROI COMO")}
+          <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>{Object.keys(SERV).map((s) => <button key={s} style={chip(f.servicio === s, "#2721E8")} onClick={() => set("servicio", s)}>{s}</button>)}</div>
         </>}
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
           <div>{etiqueta("PRECIO DEL PAQUETE (MXN)")}<input style={campo} type="number" inputMode="decimal" min="0" value={f.precio} onChange={(e) => set("precio", e.target.value)} placeholder="Lo que pagará en total" /></div>
@@ -90,7 +135,8 @@ export default function VentasAnuncios({ ventas, mes, usuario, onCerrar, onCambi
         </div>
         {etiqueta("¿CÓMO LLEGÓ LA CLIENTA?")}
         <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>{ORIGEN.map((o) => <button key={o} style={chip(f.origen === o, "#a855f7")} onClick={() => set("origen", o)}>{o}</button>)}</div>
-        {f.origen === "Campaña pasada" && <input style={{ ...campo, marginTop: "8px" }} value={f.notas} onChange={(e) => set("notas", e.target.value)} placeholder="¿De qué campaña pasada fue? (ej. Hot Sale, Buen Fin 2025, Verano…)" autoFocus />}
+        {etiqueta(f.origen === "Campaña pasada" ? "NOTAS (OBLIGATORIO: ¿DE QUÉ CAMPAÑA PASADA FUE?)" : "NOTAS (OPCIONAL)")}
+        <textarea style={{ ...campo, minHeight: "64px", resize: "vertical" }} value={f.notas} onChange={(e) => set("notas", e.target.value)} placeholder={f.origen === "Campaña pasada" ? "Ej. Hot Sale, Buen Fin 2025, Verano…" : "Cualquier detalle de la venta, de la clienta o del acuerdo…"} />
 
         <div style={{ display: "flex", alignItems: "center", gap: "12px", marginTop: "18px" }}>
           <button style={{ padding: "10px 22px", fontSize: "13px", fontWeight: 700, color: "#fff", background: "#2721E8", border: "none", borderRadius: "10px", cursor: "pointer", fontFamily: "inherit", opacity: guardando || !tablaLista ? 0.5 : 1 }} onClick={guardar} disabled={guardando || !tablaLista}>{guardando ? "Guardando…" : "Guardar venta"}</button>
