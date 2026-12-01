@@ -52,7 +52,7 @@ export default function VentasAnuncios({ ventas, mes, usuario, onCerrar, onCambi
 
   const guardar = async () => {
     const anticipo = Number(f.anticipo), precio = Number(f.precio);
-    if (!f.nombre.trim() || !f.sucursal || !f.servicio || !f.paquete.trim() || !(anticipo > 0) || !(precio > 0)) { setMsg("Completa nombre, sucursal, servicio, precio y anticipo."); return; }
+    if (!f.nombre.trim() || !f.sucursal || !f.servicio || !f.paquete.trim() || f.anticipo === "" || !(anticipo >= 0) || !(precio > 0)) { setMsg("Completa nombre, sucursal, servicio, precio y anticipo (o elige Sin anticipo)."); return; }
     const tel = f.telefono.replace(/\D/g, "");
     if (tel && tel.length < 10) { setMsg("El teléfono debe tener 10 dígitos."); return; }
     if (f.origen === "Campaña pasada" && !f.notas.trim()) { setMsg("Anota de qué campaña pasada llegó la clienta."); return; }
@@ -129,7 +129,8 @@ export default function VentasAnuncios({ ventas, mes, usuario, onCerrar, onCambi
         </div>
         {etiqueta("ANTICIPO QUE DEJÓ (MXN)")}
         <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
-          {ANTICIPOS.map((n) => <button key={n} style={chip(Number(f.anticipo) === n, "#10b981")} onClick={() => set("anticipo", String(n))}>{fmt(n)}</button>)}
+          <button style={chip(f.anticipo !== "" && Number(f.anticipo) === 0, "#6b7280")} onClick={() => set("anticipo", "0")}>Sin anticipo</button>
+          {ANTICIPOS.map((n) => <button key={n} style={chip(f.anticipo !== "" && Number(f.anticipo) === n, "#10b981")} onClick={() => set("anticipo", String(n))}>{fmt(n)}</button>)}
           <input style={{ ...campo, width: "120px" }} type="number" inputMode="decimal" min="0" value={f.anticipo} onChange={(e) => set("anticipo", e.target.value)} placeholder="Otro monto" />
           <span style={{ fontSize: "11.5px", color: T.sub }}>Se cuenta como venta liquidada; si no viene, lo cambias en 📋 Ventas.</span>
         </div>
