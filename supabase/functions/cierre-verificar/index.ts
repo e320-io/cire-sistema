@@ -16,14 +16,27 @@ Deno.serve(async (req) => {
   const dia = url.searchParams.get("dia") ?? ayerCdmx();
   try {
     const destinos: { nombre: string; tel: string; version: string }[] = JSON.parse(env("RESUMEN_DESTINOS") || "[]");
-    const r = await fetch(`${env("SUPABASE_URL")}/rest/v1/cierre_envios?select=tel,version&dia=eq.${dia}`, {
+    const r = await fetch(`${env("SUPABASE_URL")}/rest/v1/cierre_envios?select=tel,version,wamid&dia=eq.${dia}`, {
       headers: { apikey: env("SUPABASE_SERVICE_ROLE_KEY"), Authorization: `Bearer ${env("SUPABASE_SERVICE_ROLE_KEY")}` },
     });
     const enviados = await r.json();
     if (!Array.isArray(enviados)) throw new Error(`No pude leer cierre_envios: ${JSON.stringify(enviados).slice(0, 120)}`);
-    const faltan = destinos.filter((d) => !enviados.some((e: { tel: string; version: string }) => e.tel === d.tel && e.version === d.version));
+    // Meta acepta el envío y luego puede rechazarlo (p. ej. 131049): ese estado llega al webhook wa-estados y queda en wa_estados.
+    const wamids = enviados.map((e: { wamid?: string }) => e.wamid).filter(Boolean) as string[];
+    let rechazados = new Map<string, number | null>();
+    if (wamids.length) {
+      const rf = await fetch(`${env("SUPABASE_URL")}/rest/v1/wa_estados?select=wamid,error_code&estado=eq.failed&wamid=in.(${wamids.join(",")})`, {
+        headers: { apikey: env("SUPABASE_SERVICE_ROLE_KEY"), Authorization: `Bearer ${env("SUPABASE_SERVICE_ROLE_KEY")}` },
+      });
+      const fj = await rf.json();
+      if (Array.isArray(fj)) rechazados = new Map(fj.map((x: { wamid: string; error_code: number | null }) => [x.wamid, x.error_code]));
+    }
+    const sinEnvio = destinos.filter((d) => !enviados.some((e: { tel: string; version: string }) => e.tel === d.tel && e.version === d.version));
+    const noEntregados = destinos.filter((d) => enviados.some((e: { tel: string; version: string; wamid?: string }) => e.tel === d.tel && e.version === d.version && e.wamid && rechazados.has(e.wamid)));
+    const faltan = [...sinEnvio, ...noEntregados];
+    const codigos = [...new Set(noEntregados.map((d) => enviados.find((e: { tel: string; version: string; wamid?: string }) => e.tel === d.tel && e.version === d.version)?.wamid).map((w) => rechazados.get(w as string)))];
     if (!faltan.length) return json({ dia, ok: true, mensaje: "A todos les llegó su cierre" });
-    if (url.searchParams.get("modo") === "revisar") return json({ dia, ok: false, faltan: faltan.map((d) => d.nombre) });
+    if (url.searchParams.get("modo") === "revisar") return json({ dia, ok: false, faltan: faltan.map((d) => d.nombre), sin_envio: sinEnvio.map((d) => d.nombre), rechazados_por_meta: noEntregados.map((d) => d.nombre), codigos_error: codigos });
 
     const fechaLarga = new Date(dia + "T12:00:00").toLocaleDateString("es-MX", { weekday: "long", day: "numeric", month: "long" });
     const nombres = [...new Set(faltan.map((d) => d.nombre))].join(", ");
@@ -35,7 +48,7 @@ Deno.serve(async (req) => {
       }),
     });
     const j = await a.json();
-    return json({ dia, ok: false, faltan: faltan.map((d) => d.nombre), aviso: a.ok ? { enviado: true, id: j.messages?.[0]?.id } : { enviado: false, error: j.error?.message ?? JSON.stringify(j).slice(0, 200) } });
+    return json({ dia, ok: false, faltan: faltan.map((d) => d.nombre), rechazados_por_meta: noEntregados.map((d) => d.nombre), codigos_error: codigos, aviso: a.ok ? { enviado: true, id: j.messages?.[0]?.id } : { enviado: false, error: j.error?.message ?? JSON.stringify(j).slice(0, 200) } });
   } catch (e) {
     return json({ error: String((e as Error).message ?? e) }, 500);
   }
