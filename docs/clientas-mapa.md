@@ -24,6 +24,9 @@ Zettle no trae datos de la clienta, así que **no se liga por celular**. Se liga
 - La API de Zettle solo permite consultar **los últimos 3 años** (ventana móvil). Lo anterior no se puede recuperar.
 - El cron de Zettle hacia `tickets` está apagado desde el 3-jul-2026; esas ventas sí están en `zettle_recibos`.
 
+- **Una clienta puede tener dos recibos** (anticipo y liquidación). Se usan **todos** los números de cada cita (`#2978, #3002`), de cada ticket del POS (`#1750 y 1751`, `#6920/6936`) y de cada evento del Calendar. Un recibo cuenta como ligado si lo menciona una cita, un evento o un ticket del POS (misma cuenta o sucursal) con fecha a ≤180 días (la liquidación suele ser semanas después de la primera sesión).
+- **Dónde está el hueco (dic-2026):** de los recibos de 2026 sin ligar, la gran mayoría son de **Coapa** (alrededor de 63% de sus recibos); Metepec, Polanco, Valle y Oriente tienen entre 3% y 14%. En Coapa el número casi no aparece en el calendario (se comprobó buscando recibos concretos en título y descripción) y el concepto de Zettle lleva el **nombre de la clienta**. Ligar por nombre solo rescataría ~20% de esos recibos, porque en el resto el concepto no trae un nombre reconocible.
+
 ## Cron y secretos (producción)
 Cinco cron de pg_cron, uno por sucursal, **después** de `sync-tarjetas` (11:00–11:20 UTC):
 

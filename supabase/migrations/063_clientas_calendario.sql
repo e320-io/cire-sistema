@@ -63,11 +63,12 @@ left join lateral (
   from (
     select z.zettle_uuid, z.total, z.fecha, z.numero
     from clientas cc
-    join citas ci on ci.clienta_id = cc.id and ci.ticket_zettle ~ '\d'
+    join citas ci on ci.clienta_id = cc.id and ci.ticket_zettle ~ '[0-9]'
+    cross join lateral regexp_matches(ci.ticket_zettle, '[0-9]{2,9}', 'g') mi
     join zettle_recibos z
-      on z.numero = (regexp_match(ci.ticket_zettle, '\d+'))[1]::bigint
+      on z.numero = mi[1]::bigint
      and z.cuenta = case when ci.sucursal_nombre in ('Valle', 'Polanco') then 'valle_polanco' else lower(ci.sucursal_nombre) end
-     and abs(z.fecha - ci.fecha) <= 45
+     and abs(z.fecha - ci.fecha) <= 180
     where t.tel is not null and cc.sucursal_nombre = t.sucursal
       and right(regexp_replace(coalesce(cc.telefono, ''), '\D', '', 'g'), 10) = t.tel
     union
@@ -78,7 +79,7 @@ left join lateral (
     join zettle_recibos z
       on z.numero = n.num
      and z.cuenta = case when e.sucursal in ('Valle', 'Polanco') then 'valle_polanco' else lower(e.sucursal) end
-     and abs(z.fecha - e.fecha) <= 45
+     and abs(z.fecha - e.fecha) <= 180
     where t.tel is not null and e.sucursal = t.sucursal and e.tel = t.tel
   ) q
 ) zt on true
@@ -87,7 +88,7 @@ left join lateral (
   select count(*) n, sum(tk.total) ingreso
   from tickets tk
   where tk.clienta_id = c.id and tk.fuente = 'manual'
-    and not (tk.ticket_zettle ~ '\d' and (regexp_match(tk.ticket_zettle, '\d+'))[1]::bigint = any (coalesce(zt.numeros, '{}')))
+    and not (array(select m[1]::bigint from regexp_matches(coalesce(tk.ticket_zettle, ''), '[0-9]{2,9}', 'g') m) && coalesce(zt.numeros, '{}'::bigint[]))
 ) pos on true;
 
 -- Detalle de los paquetes de una clienta (para la vista previa de su tarjeta en la ficha). Igual que la tarjeta real, sin token.

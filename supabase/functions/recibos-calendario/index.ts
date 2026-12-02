@@ -31,7 +31,8 @@ async function token(): Promise<string> {
 }
 
 // Números de recibo: "#4130", "recibo 4130", "ticket: 4130", "folio 4130". La validación real es después, contra los recibos de Zettle.
-const RE_RECIBO = /(?:#|recibo|ticket|folio)\s*[:#.]?\s*(\d{2,6})\b/gi;
+// Un evento puede traer DOS números (anticipo y liquidación): "#6920/6936", "#1750 y 1751", "#2978, #3002". Se captura el 1º y los que le siguen unidos por , / y e & +
+const RE_RECIBO = /(?:#|recibo|ticket|folio)\s*[:#.]?\s*(\d{2,6})\b((?:\s*(?:,|\/|y|e|&|\+)\s*#?\s*\d{2,6}\b)*)/gi;
 const limpia = (d: string) => String(d ?? "").replace(/<\s*(br|\/p|\/div|\/li)\s*\/?>/gi, "\n").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&")
   .replace(/🪪 TARJETA CIRE[\s\S]*$/, ""); // bloque que escribe la propia tarjeta
 const tel10 = (t: string) => { const m = String(t ?? "").replace(/[\s\-()+.]/g, "").match(/\d{10,}/); return m ? m[0].slice(-10) : null; };
@@ -43,6 +44,8 @@ Deno.serve(async (req) => {
   if (!env("RECIBOS_KEY") || req.headers.get("x-key") !== env("RECIBOS_KEY")) return new Response("no", { status: 401 });
   const q = new URL(req.url).searchParams; const dry = q.get("dry") === "1"; const solo = q.get("suc");
   const dDesde = +(q.get("desde") ?? 430), dHasta = +(q.get("hasta") ?? 120);
+  const buscar = (q.get("buscar") ?? "").split(",").map((x) => x.trim()).filter((x) => /^\d{2,9}$/.test(x));
+  const hallados: { buscado: string; donde: string; fragmento: string }[] = [];
   try {
     const sucs = await (await sb("agenda_sucursales?select=nombre,calendar_id&calendar_id=not.is.null")).json();
     if (!solo) return json({ error: "Indica ?suc=<Sucursal>. Con calendario: " + sucs.map((s: { nombre: string }) => s.nombre).join(", ") }, 400);
@@ -59,8 +62,12 @@ Deno.serve(async (req) => {
       for (const e of j.items ?? []) {
         if (e.status === "cancelled") continue; eventos++;
         const d = limpia(e.description ?? ""); if (d.trim()) conTexto++;
+        for (const b of buscar) {
+          const rx = new RegExp(`(?<!\\d)${b}(?!\\d)`); const tt = String(e.summary ?? ""); const mt = rx.exec(tt); const md = rx.exec(d);
+          if (mt || md) { const src = mt ? tt : d, ix = (mt ?? md)!.index; hallados.push({ buscado: b, donde: mt ? "titulo" : "descripcion", fragmento: sano(src.slice(Math.max(0, ix - 45), ix + 55).replace(/\s+/g, " ").trim()) }); }
+        }
         const nums = new Set<number>(); let frag = "";
-        for (const m of d.matchAll(RE_RECIBO)) { nums.add(+m[1]); if (!frag) frag = d.slice(Math.max(0, m.index! - 30), m.index! + 60).replace(/\s+/g, " ").trim(); }
+        for (const m of d.matchAll(RE_RECIBO)) { nums.add(+m[1]); for (const x of (m[2] ?? "").matchAll(/\d{2,6}/g)) nums.add(+x[0]); if (!frag) frag = d.slice(Math.max(0, m.index! - 30), m.index! + 60).replace(/\s+/g, " ").trim(); }
         if (!nums.size) continue;
         const ini = e.start?.dateTime ?? e.start?.date; if (!ini) continue;
         filas.set(e.id, { sucursal: s.nombre, evento_id: e.id, fecha: e.start?.dateTime ? fechaMx(ini) : ini, titulo: sano(String(e.summary ?? "").slice(0, 200)),
@@ -78,6 +85,6 @@ Deno.serve(async (req) => {
       }
     }
     return json({ modo: dry ? "dry (no se escribió nada)" : "escribir", sucursal: s.nombre, ventana_dias: [-dDesde, dHasta], eventos, con_descripcion: conTexto,
-      eventos_con_numero: lista.length, numeros_distintos: distintos.size, con_telefono_en_titulo: lista.filter((f) => f.tel).length, muestra_fragmentos: muestra });
+      eventos_con_numero: lista.length, ...(buscar.length ? { buscados: buscar, hallados, no_hallados: buscar.filter((b) => !hallados.some((h) => h.buscado === b)) } : {}), numeros_distintos: distintos.size, con_telefono_en_titulo: lista.filter((f) => f.tel).length, muestra_fragmentos: muestra });
   } catch (e) { console.error(e); return json({ error: String(e instanceof Error ? e.message : e).slice(0, 500) }, 500); }
 });

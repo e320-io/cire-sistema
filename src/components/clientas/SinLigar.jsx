@@ -53,8 +53,8 @@ export default function SinLigar({ suc, sucNames, T, light }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div style={{ ...S.card, fontSize: 13, color: S.txt }}>
-        Cada venta de Zettle debería tener su número de recibo (el "#4130") anotado en la descripción de la cita del Google Calendar. Aquí ves lo que <b>no se pudo ligar</b>:
-        las ventas que ningún evento del calendario ni cita del sistema menciona, y las citas del sistema de cobro sin número. Cuando se anota el número, la venta queda ligada a la clienta
+        Cada venta de Zettle debería tener su número de recibo (el "#4130") en la descripción de la cita del Google Calendar o en el ticket del POS (si hubo anticipo y liquidación, los dos números). Aquí ves lo que <b>no se pudo ligar</b>:
+        las ventas que ningún evento del calendario, cita del sistema ni ticket del POS menciona, y las citas del sistema de cobro sin número. Cuando se anota el número, la venta queda ligada a la clienta
         (los números nuevos del calendario aparecen cuando se vuelve a leer el calendario).
       </div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
