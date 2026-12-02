@@ -173,12 +173,18 @@ function EstadoFinanciero({sucursalesFiltro=null,sucursalesPropias=null,esAdmin=
   const productosFisicosNorm=new Set([...PRODUCTOS_FISICOS_LEGACY,...getCatalogo().filter(i=>i.tipo==="producto").map(i=>i.nombre)].map(normName));
   const TIERS_RECEP=[{desde:350000,pct:3.00},{desde:300000,pct:2.50},{desde:250000,pct:2.25},{desde:210000,pct:2.00},{desde:190000,pct:1.75},{desde:160000,pct:1.50},{desde:130000,pct:1.25},{desde:90000,pct:1.00},{desde:0,pct:0}];
   const getTierRecep=(base)=>TIERS_RECEP.find(t=>base>=t.desde)||{desde:0,pct:0};
-  const TASAS_BASE_COM={Zettle:3.5,BBVA:0.85,Banorte:0.55,"Mercado Pago":2.99};
+  const TASAS_BASE_COM={Zettle:3.5,BBVA:0.85,Banorte:0.55,"Mercado Pago":2.99,"Link de pago MP":2.49};
+  // Tarifa Link de pago MP de noviembre 2026 (cobros hasta 30-nov), calibrada con comprobantes reales:
+  // cargo MP = (2.99% + $4) + IVA; intereses MSI 3x = 4.69%, 6x = 7.69% (+IVA). Solo se vendieron 3 y 6 MSI.
+  const LINK_MP_NOV={base:2.99,msi:{3:4.69,6:7.69},hasta:"2026-11-30"};
+  const FIJO_COM={"Link de pago MP":4};// cargo fijo en $ por cobro (+IVA)
   const TASAS_MSI_COM={
     "Mercado Pago":{3:3.48,6:5.99,9:8.99,12:11.98},
     Banorte:{3:3.5,6:5.50,9:8.5,12:11.5},
     BBVA:{3:3,6:6,9:8,12:10},
     Zettle:{3:4,6:7,9:9,12:12},
+    // Link de pago MP: total publicado (6.24/8.64/13.68/15.38/21.88/29.78) menos base 2.49
+    "Link de pago MP":{3:3.75,6:6.15,9:11.19,12:12.89,18:19.39,24:27.29},
   };
   const UMBRAL_VENTA_COS=100000;
   const calcCom=(t,ventaMensualSuc=0)=>{
@@ -186,10 +192,11 @@ function EstadoFinanciero({sucursalesFiltro=null,sucursalesPropias=null,esAdmin=
     const terminal=t.comision_terminal_override||(mp.includes(" · ")?mp.replace(/^.* · /,"").trim():null);
     const msiM=(mp.match(/(\d+)MSI/)||[])[1];
     const msiMeses=t.comision_msi_override!==undefined&&t.comision_msi_override!==null?t.comision_msi_override:(msiM?parseInt(msiM):null);
-    const tBase=TASAS_BASE_COM[terminal]||0;
-    const tMsi=(TASAS_MSI_COM[terminal]&&msiMeses&&TASAS_MSI_COM[terminal][msiMeses])||0;
+    const linkNov=terminal==="Link de pago MP"&&(t.fecha||"")<=LINK_MP_NOV.hasta;
+    const tBase=linkNov?LINK_MP_NOV.base:(TASAS_BASE_COM[terminal]||0);
+    const tMsi=linkNov?(msiMeses&&LINK_MP_NOV.msi[msiMeses])||0:(TASAS_MSI_COM[terminal]&&msiMeses&&TASAS_MSI_COM[terminal][msiMeses])||0;
     const monto=Number(t.comision_monto??t.total)||0;
-    const cBase=Math.round(monto*(tBase*1.16/100)*100)/100;
+    const cBase=Math.round((monto*(tBase*1.16/100)+(monto>0?(FIJO_COM[terminal]||0)*1.16:0))*100)/100;
     const cMsi=Math.round(monto*(tMsi*1.16/100)*100)/100;
     const cTotal=Math.round((cBase+cMsi)*100)/100;
     const mRec=Math.round((monto-cTotal)*100)/100;
@@ -261,7 +268,7 @@ function EstadoFinanciero({sucursalesFiltro=null,sucursalesPropias=null,esAdmin=
     const rows=comData.map((r,i)=>`<tr style="background:${i%2===0?"#fff":"#f9fafb"}">
       <td>${r.fecha}</td><td style="font-size:10px;color:#555">${r.hora}</td><td style="font-family:monospace;font-size:10px">${r.recibo}</td>
       <td style="font-weight:600">${r.nombre}</td><td style="font-size:10px;color:#555">${r.usuario}</td><td style="color:#555">${r.servicios}</td>
-      <td><span style="padding:2px 7px;border-radius:20px;font-size:10px;font-weight:600;background:${r.terminal==="Efectivo / Otro"?"#f3f4f6":r.terminal==="Mercado Pago"?"#e0f7ff":r.terminal==="Zettle"?"#e0f4ff":"#ede9fe"};color:${r.terminal==="Efectivo / Otro"?"#6b7280":r.terminal==="Mercado Pago"?"#0072a3":r.terminal==="Zettle"?"#0e6a8a":"#5b21b6"}">${r.terminal}</span></td>
+      <td><span style="padding:2px 7px;border-radius:20px;font-size:10px;font-weight:600;background:${r.terminal==="Efectivo / Otro"?"#f3f4f6":(r.terminal==="Mercado Pago"||r.terminal==="Link de pago MP")?"#e0f7ff":r.terminal==="Zettle"?"#e0f4ff":"#ede9fe"};color:${r.terminal==="Efectivo / Otro"?"#6b7280":(r.terminal==="Mercado Pago"||r.terminal==="Link de pago MP")?"#0072a3":r.terminal==="Zettle"?"#0e6a8a":"#5b21b6"}">${r.terminal}</span></td>
       <td style="text-align:center">${r.msi_meses||"—"}</td>
       <td style="text-align:right;font-weight:600">${fmtP(r.monto)}</td>
       <td style="text-align:right;color:#ea580c">${r.com_base>0?fmtP(r.com_base):"—"}</td>
@@ -1121,10 +1128,10 @@ function EstadoFinanciero({sucursalesFiltro=null,sucursalesPropias=null,esAdmin=
                 <td style={{padding:"4px 10px",whiteSpace:"nowrap"}}>
                   {editTerminalCom===r.id
                     ?<select autoFocus value={r.terminal} onChange={e=>guardarTerminalCom(r.id,e.target.value==="Efectivo / Otro"?null:e.target.value)} onBlur={()=>setEditTerminalCom(null)} style={{fontSize:"11px",padding:"4px 6px",borderRadius:"6px",border:"1px solid rgba(39,33,232,0.6)",background:light?"#fff":"#1e1e3a",color:light?"#111":"#fff",outline:"none",cursor:"pointer",fontFamily:"inherit"}}>
-                      {["Efectivo / Otro","Mercado Pago","Zettle","BBVA","Banorte"].map(t=><option key={t} value={t}>{t}</option>)}
+                      {["Efectivo / Otro","Mercado Pago","Link de pago MP","Zettle","BBVA","Banorte"].map(t=><option key={t} value={t}>{t}</option>)}
                     </select>
                     :<div style={{display:"flex",alignItems:"center",gap:"5px",cursor:"pointer"}} onClick={()=>setEditTerminalCom(r.id)}>
-                      <span style={{padding:"2px 8px",borderRadius:"20px",fontSize:"10px",fontWeight:600,background:r.terminal==="Efectivo / Otro"?"rgba(255,255,255,0.06)":r.terminal==="Mercado Pago"?"rgba(0,174,239,0.12)":r.terminal==="Zettle"?"rgba(73,184,211,0.12)":"rgba(99,102,241,0.12)",color:r.terminal==="Efectivo / Otro"?T.faint:r.terminal==="Mercado Pago"?"#00aeef":r.terminal==="Zettle"?"#49B8D3":"#a5b4fc"}}>{r.terminal}</span>
+                      <span style={{padding:"2px 8px",borderRadius:"20px",fontSize:"10px",fontWeight:600,background:r.terminal==="Efectivo / Otro"?"rgba(255,255,255,0.06)":(r.terminal==="Mercado Pago"||r.terminal==="Link de pago MP")?"rgba(0,174,239,0.12)":r.terminal==="Zettle"?"rgba(73,184,211,0.12)":"rgba(99,102,241,0.12)",color:r.terminal==="Efectivo / Otro"?T.faint:(r.terminal==="Mercado Pago"||r.terminal==="Link de pago MP")?"#00aeef":r.terminal==="Zettle"?"#49B8D3":"#a5b4fc"}}>{r.terminal}</span>
                       {r.comision_terminal_override&&<span style={{fontSize:"9px",background:"rgba(39,33,232,0.15)",color:"#818cf8",borderRadius:"4px",padding:"1px 5px"}}>adj</span>}
                       <span style={{fontSize:"10px",color:T.faint,opacity:0.5}}>✎</span>
                     </div>}
@@ -1133,7 +1140,7 @@ function EstadoFinanciero({sucursalesFiltro=null,sucursalesPropias=null,esAdmin=
                   {editMsiCom===r.id
                     ?<select autoFocus value={r.msi_meses||""} onChange={e=>guardarMsiCom(r.id,e.target.value||null)} onBlur={()=>setEditMsiCom(null)} style={{fontSize:"11px",padding:"4px 6px",borderRadius:"6px",border:"1px solid rgba(39,33,232,0.6)",background:light?"#fff":"#1e1e3a",color:light?"#111":"#fff",outline:"none",cursor:"pointer",fontFamily:"inherit",width:"70px"}}>
                       <option value="">—</option>
-                      {[3,6,9,12].map(m=><option key={m} value={m}>{m} MSI</option>)}
+                      {[3,6,9,12,18,24].map(m=><option key={m} value={m}>{m} MSI</option>)}
                     </select>
                     :<div style={{display:"inline-flex",alignItems:"center",gap:"4px",cursor:"pointer"}} onClick={()=>setEditMsiCom(r.id)}>
                       <span style={{color:T.faint}}>{r.msi_meses?`${r.msi_meses}`:""}</span>

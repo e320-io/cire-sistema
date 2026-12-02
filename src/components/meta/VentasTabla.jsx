@@ -42,7 +42,7 @@ export default function VentasTabla({ ventas: todas, mes, onCambio, onCerrar, su
     if (monto > precio) { setMsg("Lo cobrado no puede ser mayor al precio."); return; }
     setGuardando(v.id); setMsg("");
     const { error } = await supabase.from("ventas_anuncios").update({
-      fecha: val(v, "fecha"), nombre_clienta: (val(v, "nombre_clienta") || "").trim(), sucursal: val(v, "sucursal"), servicio: val(v, "servicio"), paquete: val(v, "paquete"), origen: val(v, "origen"),
+      fecha: val(v, "fecha"), nombre_clienta: (val(v, "nombre_clienta") || "").trim(), sucursal: val(v, "sucursal"), servicio: val(v, "servicio"), paquete: val(v, "paquete"), sesiones: val(v, "sesiones") === "" || val(v, "sesiones") == null ? null : Number(val(v, "sesiones")), telefono: (val(v, "telefono") || "").replace(/\D/g, "").slice(-10) || null, origen: val(v, "origen"),
       precio_total: precio, monto, anticipo: val(v, "anticipo") === "" || val(v, "anticipo") == null ? null : Number(val(v, "anticipo")), estado, notas: val(v, "notas") || "",
       liquidado: estado === "liquidada", fecha_liquidacion: estado === "liquidada" ? (v.fecha_liquidacion || hoy()) : null,
     }).eq("id", v.id);
@@ -72,7 +72,7 @@ export default function VentasTabla({ ventas: todas, mes, onCambio, onCerrar, su
 
   const exportar = () => {
     const c = (x) => `"${String(x ?? "").replace(/"/g, '""')}"`;
-    const filas = [["Fecha", "Clienta", "Sucursal", "Servicio", "Paquete", "Origen", "Precio", "Anticipo", "Cobrado", "Estado", "Notas"], ...ventas.slice().sort((a, b) => (a.fecha < b.fecha ? -1 : 1)).map((v) => [v.fecha, v.nombre_clienta, v.sucursal, v.servicio, v.paquete, v.origen, v.precio_total ?? v.monto, v.anticipo, v.monto, ESTADOS_VENTA[v.estado] || v.estado, v.notas])];
+    const filas = [["Fecha", "Clienta", "Teléfono", "Sucursal", "Servicio", "Paquete", "Sesiones", "Origen", "Precio", "Anticipo", "Cobrado", "Estado", "Notas"], ...ventas.slice().sort((a, b) => (a.fecha < b.fecha ? -1 : 1)).map((v) => [v.fecha, v.nombre_clienta, v.telefono, v.sucursal, v.servicio, v.paquete, v.sesiones, v.origen, v.precio_total ?? v.monto, v.anticipo, v.monto, ESTADOS_VENTA[v.estado] || v.estado, v.notas])];
     const blob = new Blob(["﻿" + filas.map((r) => r.map(c).join(",")).join("\n")], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `ventas-anuncios-${mes}.csv`; a.click();
   };
@@ -115,15 +115,15 @@ export default function VentasTabla({ ventas: todas, mes, onCambio, onCerrar, su
         <div style={{ overflow: "auto", flex: 1 }}>
           {ventas.length === 0 && <div style={{ padding: "40px", textAlign: "center", fontSize: "13px", color: T.faint }}>Aún no hay ventas este mes. Usa “+ Registrar venta”.</div>}
           {ventas.length > 0 && (
-            <table style={{ width: "100%", minWidth: "1340px", borderCollapse: "collapse" }}>
+            <table style={{ width: "100%", minWidth: "1560px", borderCollapse: "collapse" }}>
               <thead><tr style={{ position: "sticky", top: 0, background: T.bg || "#fff", zIndex: 1 }}>
-                {["FECHA", "CLIENTA", "SUCURSAL", "SERVICIO", "PAQUETE", "ORIGEN", "PRECIO", "ANTICIPO", "COBRADO", "ESTADO", "NOTAS", ""].map((h) => <th key={h} style={th}>{h}</th>)}
+                {["FECHA", "CLIENTA", "TELÉFONO", "SUCURSAL", "SERVICIO", "PAQUETE", "SES.", "ORIGEN", "PRECIO", "ANTICIPO", "COBRADO", "ESTADO", "NOTAS", ""].map((h) => <th key={h} style={th}>{h}</th>)}
               </tr></thead>
               <tbody>
                 {dias.map(([dia, lista]) => {
                   const cob = lista.reduce((a, v) => a + Number(v.monto), 0), esp = lista.reduce((a, v) => a + esperadoVenta(v), 0);
                   return [
-                    <tr key={"d" + dia}><td colSpan={12} style={{ padding: "12px 6px 6px", fontSize: "11.5px", fontWeight: 700, color: T.sub, textTransform: "capitalize", borderTop: `1px solid ${T.div}` }}>
+                    <tr key={"d" + dia}><td colSpan={14} style={{ padding: "12px 6px 6px", fontSize: "11.5px", fontWeight: 700, color: T.sub, textTransform: "capitalize", borderTop: `1px solid ${T.div}` }}>
                       {diaLargo(dia)} · {lista.length} {lista.length === 1 ? "venta" : "ventas"} · cobrado {fmt(cob)} · esperado {fmt(esp)}
                     </td></tr>,
                     ...lista.map((v) => {
@@ -132,9 +132,11 @@ export default function VentasTabla({ ventas: todas, mes, onCambio, onCerrar, su
                         <tr key={v.id} style={{ background: sucio(v) ? "rgba(39,33,232,0.06)" : "transparent" }}>
                           <td style={{ ...tdc, width: "128px" }}><input style={inp} type="date" value={val(v, "fecha")} onChange={(e) => cambiar(v, "fecha", e.target.value)} /></td>
                           <td style={{ ...tdc, minWidth: "140px" }}><input style={inp} value={val(v, "nombre_clienta") || ""} onChange={(e) => cambiar(v, "nombre_clienta", e.target.value)} placeholder="Nombre" /></td>
+                          <td style={{ ...tdc, width: "112px" }}><input style={inp} value={val(v, "telefono") || ""} onChange={(e) => cambiar(v, "telefono", e.target.value)} placeholder="10 dígitos" inputMode="tel" /></td>
                           <td style={{ ...tdc, width: "104px" }}><select style={{ ...inp, color: COLORES[val(v, "sucursal")], fontWeight: 700 }} value={val(v, "sucursal")} onChange={(e) => cambiar(v, "sucursal", e.target.value)}>{sucursales.map((s) => <option key={s}>{s}</option>)}</select></td>
                           <td style={{ ...tdc, width: "130px" }}><select style={inp} value={val(v, "servicio")} onChange={(e) => cambiar(v, "servicio", e.target.value)}>{Object.keys(SERV).map((s) => <option key={s}>{s}</option>)}</select></td>
                           <td style={{ ...tdc, minWidth: "150px" }}><input style={inp} value={val(v, "paquete")} onChange={(e) => cambiar(v, "paquete", e.target.value)} list="paquetes-ventas" /></td>
+                          <td style={{ ...tdc, width: "58px" }}><input style={inp} type="number" min="1" value={val(v, "sesiones") ?? ""} onChange={(e) => cambiar(v, "sesiones", e.target.value)} placeholder="—" /></td>
                           <td style={{ ...tdc, width: "150px" }}><select style={inp} value={val(v, "origen")} onChange={(e) => cambiar(v, "origen", e.target.value)}>{ORIGEN.map((o) => <option key={o}>{o}</option>)}</select></td>
                           <td style={{ ...tdc, width: "92px" }}><input style={inp} type="number" min="0" value={val(v, "precio_total") ?? v.monto} onChange={(e) => cambiar(v, "precio_total", e.target.value)} /></td>
                           <td style={{ ...tdc, width: "88px" }}><input style={inp} type="number" min="0" value={val(v, "anticipo") ?? ""} onChange={(e) => cambiar(v, "anticipo", e.target.value)} placeholder="—" /></td>
