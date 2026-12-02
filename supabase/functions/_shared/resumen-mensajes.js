@@ -24,22 +24,36 @@ export function clasificar(nombre, conjunto = "", campana = "") {
   const p = String(nombre).split("|").map((s) => s.trim());
   const n = sin(nombre), ctx = sin(`${conjunto} ${campana}`);
   const sucDe = (t) => SUCURSALES.find((s) => sin(t).includes(sin(s)));
+  const tok = (t, re) => new RegExp(`(^|[\\s_|-])(${re})`).test(t);
+  // Servicio: primero lo que dice el anuncio; si no, el conjunto o la campaña (p. ej. "IMG - CC", "IMG Bikini").
   let servicio = "Otro";
-  if (n.includes("bikini") || /(^|[\s_|-])bf[\s_-]?\d/.test(n)) servicio = "Bikini";
+  if (sin(campana).includes("rmk")) servicio = "Remarketing";                       // campañas RMK (R-VOZ, R-NAV, IMG-Combos…)
+  else if (n.includes("bik") || n.includes("bkn") || /(^|[\s_|-])bf[\s_-]?\d/.test(n)) servicio = "Bikini"; // Bikini, L-BIK1, BKN, BF-4
   else if (n.includes("hifu")) servicio = "HIFU";
   else if (n.includes("facial")) servicio = "Facial";
   else if (n.includes("moldeo") || n.includes("drenaje")) servicio = "Moldeo";
-  else if (/(^|[\s_|-])(sop|cc|laser|depil)/.test(n) || /_cc_/.test(n)) servicio = "Láser";
-  let sucursal = sucDe(p[0]) || sucDe(p[1] || "");
-  if (servicio === "Bikini" && (!sucursal || !["Oriente", "Metepec"].includes(sucursal))) sucursal = "COMPARTIDO";
-  if (!sucursal) sucursal = ctx.includes("axila gratis") || ctx.includes("5 sucursales") ? "COMPARTIDO" : sucDe(ctx) || "COMPARTIDO";
+  else if (tok(n, "sop|cc|laser|depil|axila") || /_cc_/.test(n)) servicio = "Láser"; // L-CC, CC-IMG, Axilas (todo láser)
+  else if (tok(ctx, "cc")) servicio = "Láser";
+  else if (ctx.includes("bikini")) servicio = "Bikini";                              // "Bikini IMG | …", "IMG Bikini"
+  else if (ctx.includes("hifu")) servicio = "HIFU";
+  let sucursal;
+  if (servicio === "Remarketing") sucursal = "TODAS";                                // 20% a cada sucursal
+  else {
+    sucursal = sucDe(p[0]) || sucDe(p[1] || "");
+    if (!sucursal && ["coapa", "valle", "polanco"].every((x) => ctx.includes(x))) sucursal = "IMG3"; // "Coapa-Valle-Polanco": 40/40/20
+    if (!sucursal && servicio === "Bikini") sucursal = sucDe(ctx) || "COMPARTIDO";
+    if (!sucursal) sucursal = ctx.includes("axila gratis") || ctx.includes("5 sucursales") ? "COMPARTIDO" : sucDe(ctx) || "COMPARTIDO";
+  }
   return { sucursal, servicio };
 }
 
-/** Lo compartido de la cuenta Valle · Polanco · Coapa se reparte en tercios; "Bikini*" en el texto = aproximado. */
+/** COMPARTIDO (cuenta Valle · Polanco · Coapa sin sucursal) en tercios; IMG3 (campaña "IMG Bikini | Coapa-Valle-Polanco") 40/40/20 en
+ *  Coapa/Valle/Polanco; TODAS (remarketing) 20% a cada una de las 5 sucursales. */
 function repartir(filas) {
-  return filas.flatMap((r) => r.sucursal === "COMPARTIDO"
-    ? CDMX3.map((s) => ({ ...r, sucursal: s, gasto: r.gasto / 3, mensajes: r.mensajes / 3 }))
+  const partir = (r, reparto) => reparto.map(([s, f]) => ({ ...r, sucursal: s, gasto: r.gasto * f, mensajes: r.mensajes * f }));
+  return filas.flatMap((r) => r.sucursal === "COMPARTIDO" ? partir(r, CDMX3.map((s) => [s, 1 / 3]))
+    : r.sucursal === "IMG3" ? partir(r, [["Coapa", 0.4], ["Valle", 0.4], ["Polanco", 0.2]])
+    : r.sucursal === "TODAS" ? partir(r, SUCURSALES.map((s) => [s, 1 / 5]))
     : [r]);
 }
 

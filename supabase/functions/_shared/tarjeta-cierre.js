@@ -7,7 +7,7 @@ export const ALTO = 1440;
 
 const COLOR = {
   vino: "#6D1736", turquesaOs: "#02868B", ink2: "rgba(109,23,54,0.66)", track: "#FBD9E8", linea: "rgba(109,23,54,0.13)", down: "#C93876",
-  servicio: { "Láser": "#02CDD2", HIFU: "#6D1736", Bikini: "#F57DB2", Facial: "#F2B93C", Moldeo: "#86B8F5", Otro: "#B9A8B3" },
+  servicio: { "Láser": "#02CDD2", HIFU: "#6D1736", Bikini: "#F57DB2", Facial: "#F2B93C", Moldeo: "#86B8F5", Remarketing: "#9B7FD1", Otro: "#B9A8B3" },
 };
 // Un fondo por día de la semana (0 = lunes ... 6 = domingo)
 export const TEMAS = [
@@ -15,7 +15,7 @@ export const TEMAS = [
   { bg: "#C93876", hero: "#FFFFFF", fill: "#C93876" }, { bg: "#F9C6D9", hero: "#6D1736", fill: "#6D1736" }, { bg: "#02868B", hero: "#FFFFFF", fill: "#02868B" },
   { bg: "#FFEAF3", hero: "#6D1736", fill: "#6D1736" },
 ];
-const ORDEN = ["Láser", "HIFU", "Bikini", "Facial", "Moldeo", "Otro"];
+const ORDEN = ["Láser", "Bikini", "HIFU", "Remarketing", "Facial", "Moldeo", "Otro"];
 
 // Helpers: todo div lleva display:flex (satori lo exige)
 const h = (type, style, ...hijos) => ({ type, props: { style: { display: "flex", ...style }, children: hijos.length === 1 ? hijos[0] : hijos } });
@@ -61,10 +61,11 @@ export function tarjetaCierre(D) {
       h("div", { height: 22, marginTop: 3, borderRadius: 999, overflow: "hidden" },
         ...lista.map(([n, x], k) => h("div", { width: `${(x[0] / tot) * 100}%`, height: 22, background: COLOR.servicio[n], borderRadius: 999, marginLeft: k === 0 ? 0 : 4 }, ""))),
       h("div", { marginTop: 4, alignItems: "center", height: 38 },
-        ...lista.slice(0, 3).map(([n, x], k) => h("div", { alignItems: "center", marginLeft: k === 0 ? 0 : 28 },
+        // Las 3 mayores con costo por mensaje; la 4.ª (si hay) solo con la cantidad, para que quepa en una línea
+        ...lista.slice(0, 4).map(([n, x], k) => h("div", { alignItems: "center", marginLeft: k === 0 ? 0 : 20 },
           h("div", { width: 22, height: 22, borderRadius: 999, background: COLOR.servicio[n], marginRight: 10 }, ""),
-          t({ fontSize: 31, fontWeight: 700, color: COLOR.vino }, n),
-          t({ fontSize: 31, fontWeight: 500, color: COLOR.ink2, marginLeft: 8 }, `${x[0]} · ${cpm(x[1])}`)))));
+          t({ fontSize: 31, fontWeight: 700, color: COLOR.vino }, n === "Remarketing" ? "RMK" : n),
+          t({ fontSize: 31, fontWeight: 500, color: COLOR.ink2, marginLeft: 8 }, k < 3 ? `${x[0]} · ${cpm(x[1])}` : `${x[0]}`)))));
   });
 
   return h("div", { width: ANCHO, height: ALTO, background: T.bg, color: T.hero, fontFamily: "Poppins", alignItems: "center", justifyContent: "center" },
