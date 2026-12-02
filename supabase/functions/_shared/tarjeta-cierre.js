@@ -2,6 +2,8 @@
 // Mismo diseño que la maqueta aprobada (identidad CIRE): fondo de marca por día, paneles blancos, color fijo por servicio.
 // Medidas en px (1 % del ancho = 10.8 px). La letra más chica mide ~31 px para que se lea en el celular.
 
+import { LOGO_ASPECTO, LOGO_BLANCO, LOGO_VINO } from "./logo-cire.js";
+
 export const ANCHO = 1080;
 export const ALTO = 1440;
 
@@ -15,6 +17,7 @@ export const TEMAS = [
   { bg: "#C93876", hero: "#FFFFFF", fill: "#C93876" }, { bg: "#F9C6D9", hero: "#6D1736", fill: "#6D1736" }, { bg: "#02868B", hero: "#FFFFFF", fill: "#02868B" },
   { bg: "#FFEAF3", hero: "#6D1736", fill: "#6D1736" },
 ];
+const LOGO_H = 130; // alto del logo en el encabezado (px)
 const ORDEN = ["Láser", "Bikini", "HIFU", "Remarketing", "Facial", "Moldeo", "Otro"];
 
 // Helpers: todo div lleva display:flex (satori lo exige)
@@ -72,11 +75,8 @@ export function tarjetaCierre(D) {
    h("div", { width: W, height: ALTO - 76, flexDirection: "column", justifyContent: "space-between" },
     // Encabezado
     h("div", { width: W, justifyContent: "space-between", alignItems: "center" },
-      h("div", { alignItems: "center", color: T.hero },
-        loto(T.hero, 86),
-        h("div", { flexDirection: "column", marginLeft: 26 },
-          t({ fontSize: 71, fontWeight: 600, lineHeight: 1, color: T.hero }, "CIRE"),
-          t({ fontSize: 24, fontWeight: 500, letterSpacing: 4.3, marginTop: 6, color: T.hero, opacity: 0.9 }, "ARTS EN DEPILACIÓN"))),
+      // Logo oficial (blanco en fondos oscuros, vino en fondos claros)
+      { type: "img", props: { src: T.hero === "#FFFFFF" ? LOGO_BLANCO : LOGO_VINO, width: Math.round(LOGO_H * LOGO_ASPECTO), height: LOGO_H } },
       t({ fontSize: 39, fontWeight: 700, background: COLOR.vino, color: "#FFFFFF", borderRadius: 999, padding: "14px 41px" }, D.fecha)),
     // 240 grande
     h("div", { width: W, alignItems: "center" },
