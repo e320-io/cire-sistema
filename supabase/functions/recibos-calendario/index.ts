@@ -43,7 +43,7 @@ const fechaMx = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { tim
 
 // ── Búsqueda amplia (SOLO LECTURA, no escribe nada): ¿aparecen en CUALQUIER parte de los eventos los números de los recibos que siguen sin ligar? ──
 // Incluye eventos cancelados, ubicación e invitados, números sin prefijo (se descartan teléfonos y montos con $) y una ventana de fechas mayor.
-async function busquedaAmplia(s: { nombre: string; calendar_id: string }, tk: string, dDesde: number, dHasta: number) {
+async function busquedaAmplia(s: { nombre: string; calendar_id: string }, tk: string, dDesde: number, dHasta: number, ventana = 180, sep = false) {
   const cuentaDe = (n: string) => (n === "Valle" || n === "Polanco" ? "valle_polanco" : n.toLowerCase());
   // deno-lint-ignore no-explicit-any
   const todos: any[] = await (await sb("zettle_sin_cita?select=zettle_uuid,numero,fecha,total,sucursal_nombre&fecha=gte.2026-01-01&limit=3000")).json();
@@ -66,10 +66,10 @@ async function busquedaAmplia(s: { nombre: string; calendar_id: string }, tk: st
       const campos: Record<string, string> = { titulo: String(e.summary ?? ""), descripcion: limpia(e.description ?? ""), ubicacion: String(e.location ?? ""), invitados: JSON.stringify(e.attendees ?? []) };
       for (const [campo, txt] of Object.entries(campos)) {
         if (!/\d/.test(txt)) continue;
-        const lim = quita(txt);
+        const lim = sep ? quita(txt).replace(/(?<!\d)(\d)[.,\s](\d{3})(?!\d)/g, "$1$2") : quita(txt); // sep: "4 162" / "4.162" → 4162
         for (const m of lim.matchAll(/(?<!\d)\d{2,6}(?!\d)/g)) {
           const rec = porNumero.get(+m[0]); if (!rec) continue;
-          if (fEv && Math.abs((Date.parse(rec.fecha) - Date.parse(fEv)) / 864e5) > 180) continue;
+          if (fEv && Math.abs((Date.parse(rec.fecha) - Date.parse(fEv)) / 864e5) > ventana) continue;
           const prefijo = PREF.test(lim.slice(Math.max(0, m.index! - 14), m.index!));
           const h: Hit = { numero: rec.numero, campo, estado: e.status ?? "confirmed", prefijo, total: Number(rec.total),
             fragmento: sano(lim.slice(Math.max(0, m.index! - 40), m.index! + 50).replace(/\s+/g, " ").trim()) };
@@ -104,7 +104,7 @@ Deno.serve(async (req) => {
       const cl = await (await fetch("https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250", { headers: { Authorization: `Bearer ${tk}` } })).json();
       return json({ configurados: sucs.map((x: { nombre: string }) => x.nombre), calendarios_con_acceso: (cl.items ?? []).map((c: { summary: string; accessRole: string; id: string }) => ({ nombre: c.summary, rol: c.accessRole, es_de_una_sucursal: sucs.some((x: { calendar_id: string }) => x.calendar_id === c.id) })) });
     }
-    if (q.get("amplia") === "1") return json(await busquedaAmplia(s, tk, +(q.get("desde") ?? 600), +(q.get("hasta") ?? 400)));
+    if (q.get("amplia") === "1") return json(await busquedaAmplia(s, tk, +(q.get("desde") ?? 600), +(q.get("hasta") ?? 400), +(q.get("ventana") ?? 180), q.get("sep") === "1"));
     const filas = new Map<string, Record<string, unknown>>(); let eventos = 0, conTexto = 0; const muestra: string[] = []; let page = "";
     do {
       const u = new URL(`https://www.googleapis.com/calendar/v3/calendars/${enc(s.calendar_id)}/events`);
