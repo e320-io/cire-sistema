@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { C, S, FONT, Loto, Titulo, Calendario, crearApi, estiloTema, cap, fechaLarga, h12 } from "./ui.jsx";
+import Reagendar from "./Reagendar.jsx";
+import AgendarSiguienteClienta from "./AgendarSiguienteClienta.jsx";
 
 // /agendar-equipo — variante INTERNA de /agendar para ventas y recepción (no es pública: pide usuario y contraseña del sistema).
 // Busca hueco en TODAS las sucursales a la vez (ventas no tiene acceso a todos los calendarios), arma el paquete (cualquier servicio del
@@ -41,7 +43,7 @@ export default function AgendarEquipo() {
   const [cred, setCred] = useState(leerSesion);
   const [err, setErr] = useState("");
   const [cargando, setCargando] = useState(false);
-  const [paso, setPaso] = useState("paquete"); // paquete | horarios | datos | listo
+  const [paso, setPaso] = useState("menu"); // menu | reagendar | siguiente | paquete | horarios | datos | listo
   const [user, setUser] = useState(""); const [pass, setPass] = useState(""); const [recordar, setRecordar] = useState(esCelular);
 
   const [cat, setCat] = useState(null); // { grupos, sucursales }
@@ -94,7 +96,7 @@ export default function AgendarEquipo() {
   useEffect(() => { if (cat && !abierta) setAbierta(cat.grupos.find(esCombo)?.categoria || ""); }, [cat]); // eslint-disable-line
 
   const reiniciar = () => {
-    setPaso("paquete"); setSv(null); setExtras([]); setDurMan(""); setPrecioMan(""); setRes(null); setDia(""); setSel(null);
+    setPaso("menu"); setSv(null); setExtras([]); setDurMan(""); setPrecioMan(""); setRes(null); setDia(""); setSel(null);
     setNombre(""); setTel(""); setNota(""); setAnticipo(false); setAvisarClienta(true); setListo(null); setQ(""); setErr("");
   };
 
@@ -196,6 +198,23 @@ export default function AgendarEquipo() {
 
         {cred && !cat && !err && <div style={S.pildora}>Cargando el catálogo…</div>}
 
+        {/* 0. MENÚ */}
+        {cred && cat && paso === "menu" && (
+          <>
+            {[["✨", "Cita nueva", "Arma el paquete y busca hueco en todas las sucursales", () => setPaso("paquete"), true],
+              ["🔁", "Reagendar", "Mueve la cita de una clienta (sin límite de veces ni de anticipación)", () => setPaso("reagendar")],
+              ["🪪", "Cita abierta", "Clienta con paquete que aún no agenda su siguiente sesión", () => setPaso("siguiente")]].map(([ico, t, d, fn, fuerte]) => (
+              <button key={t} onClick={() => { setErr(""); fn(); }} style={{ ...S.tarjeta, display: "flex", gap: 14, alignItems: "center", width: "100%", textAlign: "left", cursor: "pointer", fontFamily: FONT, border: fuerte ? `3px solid ${C.rosa}` : "3px solid transparent" }}>
+                <span style={{ fontSize: 30 }}>{ico}</span>
+                <span><span style={{ display: "block", fontWeight: 800, fontSize: 18, color: C.verde }}>{t}</span><span style={{ display: "block", fontSize: 13, color: C.suave }}>{d}</span></span>
+              </button>
+            ))}
+          </>
+        )}
+        {cred && cat && (paso === "reagendar" || paso === "siguiente") && (
+          <SucursalFlujo key={paso} paso={paso} cred={cred} sucursales={cat.sucursales || []} onVolver={() => { setPaso("menu"); setErr(""); }} setErr={setErr} />
+        )}
+
         {/* 1. PAQUETE */}
         {cred && cat && paso === "paquete" && (
           <>
@@ -209,6 +228,7 @@ export default function AgendarEquipo() {
                   {resultados.filter(esCombo).map((g) => desplegable(g.categoria, g.categoria, g.items.map((i) => fila(i, (x) => { setSv(x); cambiaPaquete(); })))) }
                   {resultados.filter((g) => !esCombo(g)).map((g) => desplegable(g.categoria, g.categoria, g.items.map((i) => fila(i, (x) => { setSv(x); cambiaPaquete(); }))))}
                 </div>
+                <button style={{ ...S.link, display: "block", margin: "0 auto 6px" }} onClick={() => { setPaso("menu"); setErr(""); }}>← Volver al menú</button>
                 {cat.grupos[0]?.items.find((i) => i.id === "valoracion") && (
                   <button style={{ ...S.link, display: "block", margin: "0 auto 10px" }} onClick={() => { setSv(cat.grupos[0].items.find((i) => i.id === "valoracion")); cambiaPaquete(); }}>💬 Agendar una valoración</button>
                 )}
@@ -348,11 +368,31 @@ export default function AgendarEquipo() {
                 {listo.confirmacionClienta ? "📲 Se le está enviando a la clienta su confirmación con las indicaciones." : "La confirmación por WhatsApp a la clienta no salió (no está activada para esa sucursal o la apagaste): avísale tú."}
               </div>
             </div>
-            <button style={S.boton(true)} onClick={reiniciar}>＋ Agendar otra cita</button>
+            <button style={S.boton(true)} onClick={reiniciar}>＋ Otra cita / volver al menú</button>
           </>
         )}
         <div style={{ textAlign: "center", fontSize: 11, color: C.enlace, opacity: 0.8, marginTop: 18 }}>{sucursalesTxt && `Sucursales con agenda: ${sucursalesTxt}`}</div>
       </div>
     </div>
   );
+}
+
+// Reagendar y Cita abierta se hacen en UNA sucursal: se elige, y se reutilizan los mismos flujos de /agendar (con credenciales del equipo).
+function SucursalFlujo({ paso, cred, sucursales, onVolver, setErr }) {
+  const [slug, setSlug] = useState("");
+  const [info, setInfo] = useState(null);
+  const base = useMemo(() => (slug ? crearApi(slug) : null), [slug]);
+  const api = useMemo(() => (base ? (a, d = {}) => base(a, { ...cred, ...d }) : null), [base, cred]);
+  useEffect(() => { setInfo(null); if (api) api("info").then(setInfo).catch((e) => setErr(e.message)); }, [api]); // eslint-disable-line
+  if (!slug) return (
+    <div style={S.tarjeta}>
+      <div style={{ fontWeight: 800, fontSize: 18, color: C.verde, marginBottom: 10 }}>¿En qué sucursal?</div>
+      {sucursales.map((s) => <button key={s.slug} style={{ ...S.boton(true), marginBottom: 8 }} onClick={() => { setErr(""); setSlug(s.slug); }}>CIRE {s.nombre}</button>)}
+      <button style={S.link} onClick={onVolver}>← Volver al menú</button>
+    </div>
+  );
+  const nombre = sucursales.find((s) => s.slug === slug)?.nombre || "";
+  const atras = () => { setSlug(""); setErr(""); };
+  if (paso === "reagendar") return info ? <Reagendar key={slug} api={api} sucursal={nombre} info={info} onVolver={atras} setErr={setErr} equipo /> : <div style={S.pildora}>Cargando…</div>;
+  return <AgendarSiguienteClienta key={slug} slug={slug} onVolver={atras} setErr={setErr} />;
 }

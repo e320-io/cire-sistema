@@ -59,7 +59,7 @@ export default function AgendarSiguienteClienta({ token, slug, onVolver, setErr 
       <div style={{ fontWeight: 800, color: C.verde, fontSize: 18 }}>Hola, {d.nombre} 👋</div>
       <div style={{ margin: "6px 0 12px", fontSize: 15 }}>Agenda tu siguiente sesión de <b>{d.paquete}</b>{d.total ? ` (sesión ${d.siguiente} de ${d.total})` : ""}.</div>
       {dias.length === 0 ? <div style={S.pildora}>Por ahora no hay horarios libres a partir de {cap(fechaLarga(d.minimo))}. Escríbenos por WhatsApp y te ayudamos.</div> : <>
-        <div style={{ fontSize: 12, opacity: .75, marginBottom: 8 }}>Disponible desde {fechaLarga(d.minimo)} (un mes después de tu última sesión).</div>
+        <div style={{ fontSize: 12, opacity: .75, marginBottom: 8 }}>Disponible desde {fechaLarga(d.minimo)} (deben pasar 4 semanas desde tu última sesión; en Valle, 8).</div>
         <label style={S.etiqueta}>Elige el día</label>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
           {dias.slice(0, 40).map((f) => <button key={f} style={{ ...S.hora(dia === f), minHeight: 40, padding: "0 12px" }} onClick={() => { setDia(f); setHora(""); }}>{cap(fechaLarga(f))}</button>)}

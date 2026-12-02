@@ -100,13 +100,15 @@ const TZ = "America/Mexico_City", OFFSET = "-06:00";
 const ymd = (ms: number) => new Date(ms).toLocaleDateString("en-CA", { timeZone: TZ });
 const hm = (ms: number) => new Date(ms).toLocaleTimeString("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit" });
 const addDays = (d: string, n: number) => { const x = new Date(d + "T12:00:00Z"); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+// Espera mínima entre sesiones: 4 semanas (Valle, 8).
+const minDias = (suc: string) => (suc === "Valle" ? 56 : 28);
 const addMeses = (d: string, n: number) => { const x = new Date(d + "T12:00:00Z"); x.setUTCMonth(x.getUTCMonth() + n); return x.toISOString().slice(0, 10); };
 const dow = (d: string) => new Date(d + "T12:00:00Z").getUTCDay();
 const toMin = (h: string) => { const [a, b] = h.split(":").map(Number); return a * 60 + b; };
 const inst = (dia: string, min: number) => new Date(`${dia}T${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}:00${OFFSET}`).getTime();
 // deno-lint-ignore no-explicit-any
 const rango = (e: any): [number, number] => e.start.dateTime ? [Date.parse(e.start.dateTime), Date.parse(e.end.dateTime)] : [Date.parse(`${e.start.date}T00:00:00${OFFSET}`), Date.parse(`${e.end.date}T00:00:00${OFFSET}`)];
-const VENTANA = 100; // días hacia adelante
+const VENTANA = 365; // días hacia adelante (un año corrido: la agenda queda abierta a futuro)
 // deno-lint-ignore no-explicit-any
 async function eventosFuturos(calId: string, desde: number, hasta: number): Promise<any[]> {
   const tk = await token(); const out = []; let page = "";
@@ -175,7 +177,7 @@ async function identificarClienta(b: Record<string, any>) {
   return { c, suc };
 }
 
-// Agendar desde la tarjeta (la clienta). Reglas: tarjeta publicada (o recepción con sesión para probar), piloto, ≥1 mes desde su última sesión (Valle 2),
+// Agendar desde la tarjeta (la clienta). Reglas: tarjeta publicada (o recepción con sesión para probar), piloto, ≥4 semanas desde su última sesión (Valle 8),
 // una sola cita por paquete, y si no es del grupo estricto: nunca sábados y el número de sesión lo confirma recepción.
 // deno-lint-ignore no-explicit-any
 async function contextoClienta(b: Record<string, any>) {
@@ -203,8 +205,7 @@ async function contextoClienta(b: Record<string, any>) {
   // deno-lint-ignore no-explicit-any
   const ultima = mias.filter((e: any) => /✅/.test(e.summary ?? "")).sort((p: any, q: any) => q.start.dateTime.localeCompare(p.start.dateTime))[0];
   const durMin = ultima ? Math.max(15, Math.round((Date.parse(ultima.end.dateTime) - Date.parse(ultima.start.dateTime)) / 60000)) : 60;
-  const meses = c.sucursal === "Valle" ? 2 : 1;
-  const desde = p.ultima ? addMeses(String(p.ultima).slice(0, 10), meses) : hoyMx();
+  const desde = p.ultima ? addDays(String(p.ultima).slice(0, 10), minDias(c.sucursal)) : hoyMx();
   const minimo = desde > hoyMx() ? desde : hoyMx();
   const todos = huecos(cfg, evs, durMin); const dias: Record<string, string[]> = {};
   for (const [f, hs] of Object.entries(todos)) { if (f < minimo) continue; if (!c.estricta && dow(f) === 6) continue; dias[f] = hs; }
@@ -319,7 +320,7 @@ async function accion(b: Record<string, any>) {
       const yaTiene = x.suelta ? [] : evs.filter((e: any) => e.status !== "cancelled" && e.start?.dateTime && Date.parse(e.start.dateTime) > Date.now() + 2 * 3600e3 && ymd(Date.parse(e.start.dateTime)) !== x.dia && telDe(e.summary ?? "") === x.c.tel)
         // deno-lint-ignore no-explicit-any
         .map((e: any) => ({ fecha: ymd(Date.parse(e.start.dateTime)), hora: hm(Date.parse(e.start.dateTime)), titulo: String(e.summary ?? "").slice(0, 80) }));
-      return { paquete: x.p.nombre, siguiente: x.siguiente, total: x.p.total_supuesto ? null : x.p.total, duracionMin: x.durMin, minimo: x.suelta ? addDays(x.dia, 1) : addMeses(x.dia, 1), suelta: x.suelta, dias: huecos(x.cfg, evs, x.durMin), yaTiene };
+      return { paquete: x.p.nombre, siguiente: x.siguiente, total: x.p.total_supuesto ? null : x.p.total, duracionMin: x.durMin, minimo: x.suelta ? addDays(x.dia, 1) : addDays(x.dia, minDias(x.c.sucursal)), suelta: x.suelta, dias: huecos(x.cfg, evs, x.durMin), yaTiene };
     }
 
     case "siguiente_agendar": {
@@ -329,7 +330,7 @@ async function accion(b: Record<string, any>) {
       // deno-lint-ignore no-explicit-any
       const ya = evs.find((e: any) => e.status !== "cancelled" && e.start?.dateTime && Date.parse(e.start.dateTime) > Date.now() + 2 * 3600e3 && ymd(Date.parse(e.start.dateTime)) !== x.dia && telDe(e.summary ?? "") === x.c.tel);
       if (!x.suelta && ya && !b.forzar) falla(`Ya tiene una cita el ${ymd(Date.parse(ya.start.dateTime))} a las ${hm(Date.parse(ya.start.dateTime))}. Para cambiarla usa Reagendar.`);
-      if (!x.suelta && b.fecha < addMeses(x.dia, 1) && !b.forzar) falla("Es antes del mes mínimo entre sesiones. Confirma que quieres saltarlo.");
+      if (!x.suelta && b.fecha < addDays(x.dia, minDias(x.c.sucursal)) && !b.forzar) falla("Es antes de la espera mínima entre sesiones (4 semanas; Valle, 8). Confirma que quieres saltarlo.");
       if (!huecos(x.cfg, evs, x.durMin)[b.fecha]?.includes(b.hora)) falla("Ese horario ya no está disponible. Elige otro.");
       const ini = inst(b.fecha, toMin(b.hora)), fin = ini + x.durMin * 60_000;
       const nombreTel = String(x.ev.summary ?? "").replace(/\p{Extended_Pictographic}[\u{FE0F}\u{200D}]*/gu, "").replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").replace(/\s+/g, " ").trim();

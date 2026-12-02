@@ -160,7 +160,7 @@ async function buscarMias(cfg: Cfg, nombre: string, telRaw: string): Promise<Ev[
   const tel = tel10(telRaw);
   if (!tel || !nombre?.trim()) falla("Escribe tu nombre y tu celular a 10 dígitos.");
   const ahora = Date.now();
-  const evs = await listEvents(cfg.calendar_id, ahora, ahora + 120 * 864e5);
+  const evs = await listEvents(cfg.calendar_id, ahora, ahora + 400 * 864e5);
   return evs.filter((e) => e.status !== "cancelled" && e.start.dateTime && coincide(e, nombre, tel));
 }
 async function miEvento(cfg: Cfg, nombre: string, telRaw: string, eventId: string): Promise<Ev> {
@@ -169,6 +169,20 @@ async function miEvento(cfg: Cfg, nombre: string, telRaw: string, eventId: strin
   if (e.status === "cancelled" || !e.start.dateTime || !coincide(e, nombre, tel10(telRaw))) falla(NO_ENCONTRADA);
   return e;
 }
+
+/** Regla de espera entre sesiones: mínimo 4 semanas (28 días) desde su última sesión cerrada (✅ en el Calendar); Valle, 8 semanas (56).
+ *  Devuelve la primera fecha permitida para la cita `e`, o "" si no hay sesión previa registrada. */
+async function minimoReagendar(cfg: Cfg, e: Ev, tel: string): Promise<{ minimo: string; ultima: string }> {
+  const [ini] = rango(e);
+  const previas = (await listEvents(cfg.calendar_id, ini - 200 * 864e5, ini))
+    .filter((x) => x.id !== e.id && x.status !== "cancelled" && x.start.dateTime && /✅/.test(x.summary ?? "") && (x.summary ?? "").replace(/\D/g, "").includes(tel) && rango(x)[0] < ini)
+    .sort((a, b) => rango(b)[0] - rango(a)[0]);
+  if (!previas.length) return { minimo: "", ultima: "" };
+  const ultima = ymd(rango(previas[0])[0]);
+  return { minimo: addDays(ultima, cfg.nombre === "Valle" ? 56 : 28), ultima };
+}
+const fechaCorta = (f: string) => new Date(f + "T12:00:00Z").toLocaleDateString("es-MX", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+const soloDesde = (dias: Record<string, string[]>, minimo: string) => minimo ? Object.fromEntries(Object.entries(dias).filter(([f]) => f >= minimo)) : dias;
 
 // ---------- Horarios libres ----------
 type Disp = { dias: Record<string, string[]>; especiales: Record<string, string[]>; horarios: Record<string, [string, string]> };
@@ -492,6 +506,8 @@ async function accion(b: Record<string, string>) {
   if (String(b.accion ?? "").startsWith("equipo_")) return await equipoAgenda(b as unknown as Record<string, unknown>);
   if (String(b.accion ?? "").startsWith("espera_")) return await esperaEquipo(b as unknown as Record<string, unknown>);
   const cfg = await getCfg(String(b.slug ?? ""));
+  // Si la petición trae usuario+hash válidos, es el equipo (/agendar-equipo): reagenda sin límite de veces ni de anticipación.
+  const eq = (b.usuario && b.hash) ? await staff(b as unknown as Record<string, unknown>) : "";
   switch (b.accion) {
     case "info":
       return { nombre: cfg.nombre, direccion: cfg.direccion, mapsUrl: cfg.maps_url, estacionamiento: !!cfg.estacionamiento, tema: cfg.tema, mapaNombre: cfg.maps_nombre, lat: cfg.lat, lng: cfg.lng, mapsEmbed: cfg.maps_embed };
@@ -502,31 +518,35 @@ async function accion(b: Record<string, string>) {
       const citas = [];
       for (const e of mias) {
         const [ini, fin] = rango(e);
-        citas.push({ id: e.id, fecha: ymd(ini), hora: hm(ini), horaFin: hm(fin), duracionMin: Math.round((fin - ini) / 60_000), motivoNo: await motivoNo(e, cfg) });
+        citas.push({ id: e.id, fecha: ymd(ini), hora: hm(ini), horaFin: hm(fin), duracionMin: Math.round((fin - ini) / 60_000), motivoNo: eq ? null : await motivoNo(e, cfg) });
       }
       return { sucursal: cfg.nombre, citas };
     }
 
     case "disponibilidad": {
       const e = await miEvento(cfg, b.nombre, b.telefono, b.eventId);
-      const m = await motivoNo(e, cfg); if (m) falla(m);
+      const m = eq ? null : await motivoNo(e, cfg); if (m) falla(m);
       const [ini, fin] = rango(e);
       const durMin = Math.round((fin - ini) / 60_000);
-      return { duracionMin: durMin, dias: await horariosLibres(cfg, durMin, e.id) };
+      const { minimo, ultima } = await minimoReagendar(cfg, e, tel10(b.telefono));
+      const dias = soloDesde(await horariosLibres(cfg, durMin, e.id, eq ? 0 : cfg.anticipacion_horas), minimo);
+      return { duracionMin: durMin, dias, minimo, ultima, semanas: cfg.nombre === "Valle" ? 8 : 4 };
     }
 
     case "reagendar": {
       const e = await miEvento(cfg, b.nombre, b.telefono, b.eventId);
-      const m = await motivoNo(e, cfg); if (m) falla(m);
+      const m = eq ? null : await motivoNo(e, cfg); if (m) falla(m);
       const [ini, fin] = rango(e);
       const durMin = Math.round((fin - ini) / 60_000);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(b.fecha) || !/^\d{2}:\d{2}$/.test(b.hora)) falla("Horario inválido.");
-      const libres = await horariosLibres(cfg, durMin, e.id);
+      const { minimo } = await minimoReagendar(cfg, e, tel10(b.telefono));
+      if (minimo && b.fecha < minimo) falla(`Deben pasar al menos ${cfg.nombre === "Valle" ? 8 : 4} semanas desde la última sesión: la primera fecha disponible es el ${fechaCorta(minimo)}.`);
+      const libres = await horariosLibres(cfg, durMin, e.id, eq ? 0 : cfg.anticipacion_horas);
       if (!libres[b.fecha]?.includes(b.hora)) falla("Ese horario ya no está disponible. Elige otro.");
 
       const nuevoIni = inst(b.fecha, toMin(b.hora)), nuevoFin = nuevoIni + durMin * 60_000;
       // El unique(event_id) hace atómico el "solo 1 reagendado": si dos clics llegan juntos, uno falla aquí.
-      const ins = await sb("agenda_reagendas", {
+      const ins = eq ? { ok: true } : await sb("agenda_reagendas", {
         method: "POST", headers: { Prefer: "return=minimal" },
         body: JSON.stringify({ event_id: e.id, slug: cfg.slug, telefono: tel10(b.telefono), antes: new Date(ini).toISOString(), despues: new Date(nuevoIni).toISOString() }),
       });
@@ -539,12 +559,12 @@ async function accion(b: Record<string, string>) {
           body: JSON.stringify({
             start: { dateTime: iso(nuevoIni), timeZone: TZ }, end: { dateTime: iso(nuevoFin), timeZone: TZ },
             summary: (e.summary ?? "").startsWith("🔁") ? e.summary : `🔁${e.summary ?? ""}`, // 🔁 = reagendada
-            description: `🔁 REAGENDADA POR LA CLIENTA desde el link (antes: ${antes}).\n${e.description ?? ""}`,
+            description: `🔁 REAGENDADA ${eq ? `POR EL EQUIPO (${eq})` : "POR LA CLIENTA desde el link"} (antes: ${antes}).\n${e.description ?? ""}`,
             extendedProperties: { private: { ...(e.extendedProperties?.private ?? {}), reagendada: "1" } },
           }),
         }, { sendUpdates: "none" });
       } catch (err) {
-        await sb(`agenda_reagendas?event_id=eq.${encodeURIComponent(e.id)}`, { method: "DELETE" }); // no consumir su único reagendado
+        if (!eq) await sb(`agenda_reagendas?event_id=eq.${encodeURIComponent(e.id)}`, { method: "DELETE" }); // no consumir su único reagendado
         throw err;
       }
       avisar(cfg, PLANTILLAS.reagendada, [cfg.nombre, nombreLimpio(e.summary ?? "") || "Clienta", tel10(b.telefono), cuandoTxt(ini, fin), cuandoTxt(nuevoIni, nuevoFin)]);
