@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { supabase } from "../../lib/supabase.js";
-import { fechaCorta, nombreLimpio } from "./ui.jsx";
+import { fechaCorta, nombreLimpio, sinTicketP } from "./ui.jsx";
 
 // Vista previa de la tarjeta de lealtad de la clienta, igual que la que ve ella: un bloque por paquete con sus sellos.
 // Se arma con los mismos datos (tarj_*, vista clientas_calendario_paquetes). No usa el token de la tarjeta a propósito.
@@ -14,7 +14,7 @@ const Sello = ({ tipo, n }) => (
   </div>
 );
 
-export function Paquete({ p }) {
+export function Paquete({ p, sinTicket = false }) {
   const n = p.sellos, tot = p.total, fin = tot && n >= tot;
   const sellos = [];
   if (tot) { const dud = p.por_confirmar && n < tot; for (let i = 1; i <= Math.min(tot, 16); i++) sellos.push(<Sello key={i} n={i} tipo={i <= n ? "on" : i === n + 1 && dud ? "dud" : "off"} />); }
@@ -29,6 +29,7 @@ export function Paquete({ p }) {
         </div>
         <div style={{ fontSize: 12, color: C.suave, whiteSpace: "nowrap", fontWeight: 700 }}>{tot ? `${n} de ${tot}` : `${n} ${n === 1 ? "sesión" : "sesiones"}`}{p.total_supuesto ? " (est.)" : ""}</div>
       </div>
+      {sinTicket && <div style={{ display: "inline-block", fontSize: 11, fontWeight: 600, color: "#6b5200", background: "#FFF3C4", borderRadius: 8, padding: "3px 9px", marginBottom: 8 }}>⚠ Sin ticket de Zettle ligado</div>}
       {p.combo && <div style={{ fontSize: 11, color: C.suave, marginBottom: 8 }}>Incluye: {p.combo.incluye.join(" · ")}</div>}
       {(p.leyendas || []).length > 0 && <div style={{ fontSize: 11, color: C.suave, marginBottom: 8 }}>📝 {p.leyendas.map((l) => l.texto).join(" · ")}</div>}
       <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>{sellos}</div>
@@ -68,7 +69,7 @@ export default function TarjetaPreview({ c }) {
       {paq && <>
         <div style={{ color: "#fff", fontSize: 15, fontWeight: 700, margin: "0 2px 10px" }}>Hola, {nombreLimpio(c.nombre).split(/\s+/).find((w) => w.length > 1) || ""} 👋</div>
         {!activos.length && <div style={{ background: C.verdeMedio, color: "#fff", borderRadius: 14, padding: 12, fontSize: 12 }}>No tiene paquetes en curso.</div>}
-        {activos.map((p, i) => <Paquete key={i} p={p} />)}
+        {activos.map((p, i) => <Paquete key={i} p={p} sinTicket={sinTicketP({ ...(c.paquetes || [])[paq.indexOf(p)], estado: p.estado, tipo: p.tipo, mant: p.mant, regalo: p.regalo })} />)}
         {completos.length > 0 && (
           <details>
             <summary style={{ cursor: "pointer", color: "#fff", fontWeight: 700, fontSize: 13, padding: "6px 2px" }}>Paquetes completos ({completos.length})</summary>

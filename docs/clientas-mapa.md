@@ -28,6 +28,9 @@ Zettle no trae datos de la clienta, así que **no se liga por celular**. Se liga
 - **Formatos del número en el calendario:** `#4130`, `recibo 4130`, `ticket 4130`, `folio 4130` y el de **Coapa: `T:4130`** (también `t:4130` o `T.4130`). Un evento puede traer dos (anticipo y liquidación: `T:3932 T:4004`).
 - **Dónde está el hueco (dic-2026).** Primeras sesiones de 2026 cuyo evento trae número: Valle 77%, Metepec 75%, Polanco 73%, Oriente 60%, **Coapa 53%**. De los recibos de 2026 sin ligar (655, ≈$1.32 millones), **528 son de Coapa**. Se buscó el número en todo el calendario (título, descripción, ubicación, invitados, eventos cancelados, con y sin prefijo, ventana de ±180 días), en `citas` (ticket, anticipo, notas) y en los tickets del POS: lo que queda no aparece en ningún lado. En Coapa el concepto de Zettle suele llevar el **nombre de la clienta**; ligar por nombre solo rescataría ~20% de esos recibos.
 
+- **"Paquete sin ticket" (por paquete, no por clienta).** Cada paquete activo de láser (no mantenimiento ni regalo) lleva una marca `ticket` en `clientas_calendario.paquetes`: se enciende si hay un recibo de Zettle en el evento de alguna de sus sesiones **o** si el concepto de algún recibo ligado a la clienta menciona su servicio (así el ticket de un paquete nuevo anotado en la sesión 4 de otro paquete no lo deja "sin ticket"). Es una **heurística para revisar**: no asigna recibos a paquetes, solo avisa dónde conviene mirar. Se ve como filtro **Paquete sin ticket**, como etiqueta "⚠ sin ticket" en cada paquete de la lista y de la tarjeta, y como fila de calidad en el Resumen.
+- **Recibos en la ficha:** la vista `clientas_calendario_recibos` lista cada recibo ligado a la clienta (fecha, número, concepto, monto; los tickets del POS aparecen como "POS") para compararlos con sus paquetes.
+
 ## Cron y secretos (producción)
 Cinco cron de pg_cron, uno por sucursal, **después** de `sync-tarjetas` (11:00–11:20 UTC):
 

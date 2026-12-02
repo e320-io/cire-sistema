@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { supabase } from "../../lib/supabase.js";
 import { COLORES, fmtN } from "../../lib/constantes.js";
-import { Barra, colorSuc, estilos, estadoDe, pct, porTerminar } from "./ui.jsx";
+import { Barra, colorSuc, estilos, estadoDe, pct, porTerminar, sinTicket } from "./ui.jsx";
 
 export default function ResumenClientas({ filas, suc, sucNames, T, light, irALista }) {
   const S = estilos(T, light);
@@ -32,7 +32,7 @@ export default function ResumenClientas({ filas, suc, sucNames, T, light, irALis
   const calidad = [
     ["Sin teléfono en el calendario", filas.filter((c) => !c.telefono).length, "No se les puede escribir ni empatar con su ficha.", null],
     ["Sin ficha en el sistema", filas.filter((c) => !c.clienta_id).length, "Están en el calendario pero no en la base de clientas (no se empató su celular).", null],
-    ["Paquete activo sin compra ligada", filas.filter((c) => c.n_paquetes_activos > 0 && !(c.ingreso_total > 0)).length, "Falta el número de recibo de Zettle en la descripción de su cita de la primera sesión: sin él no se sabe cuánto compró.", "sin_compra"],
+    ["Paquete sin ticket", filas.filter(sinTicket).length, "Alguno de sus paquetes activos no tiene un recibo de Zettle ligado (ni en sus eventos ni por el concepto del recibo). Puede estar anotado en otro lugar: revisa su ficha.", "sin_ticket"],
     ["Sin domicilio", filas.filter((c) => c.lat == null).length, "Falta pedirles CP o colonia para ubicarlas en el mapa.", "sin_domicilio"],
     ["Tarjeta por revisar", filas.filter((c) => c.nivel === "revisar").length, "El cálculo de sus sellos tiene baja confianza: conviene que recepción lo confirme.", "revisar"],
     ...(sinUbicar != null ? [["Direcciones que no se pudieron ubicar", sinUbicar, "Capturadas en el directorio pero el geocodificador no las encontró.", null]] : []),

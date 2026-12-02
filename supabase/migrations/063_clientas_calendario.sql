@@ -25,7 +25,9 @@ select
   coalesce(r.ingreso_paquetes, 0) as ingreso_paquetes,
   coalesce(zt.n_recibos, 0) + coalesce(pos.n, 0) as n_ventas,
   0 as n_tickets_sueltos, true as tiene_tarjeta,
-  -- un elemento por paquete (sin sesiones): la lista muestra los sellos DESGLOSADOS, nunca la suma de paquetes
+  -- un elemento por paquete (sin sesiones): la lista muestra los sellos DESGLOSADOS, nunca la suma de paquetes.
+  -- 'ticket' = el paquete tiene un recibo ligado: hay un número en el evento de alguna de sus sesiones, o el concepto de algún recibo
+  -- de la clienta menciona su servicio (así el ticket de un paquete nuevo anotado en la sesión 4 de otro paquete no lo deja "sin ticket").
   coalesce(p.paquetes, '[]'::jsonb) as paquetes,
   coalesce(zt.ingreso, 0) as ingreso_zettle,
   coalesce(zt.n_recibos, 0) as n_recibos_zettle,
@@ -40,28 +42,12 @@ left join lateral (
   order by (c.lat is not null) desc, c.created_at limit 1
 ) c on true
 left join lateral (
-  select count(*) n_paquetes,
-         count(*) filter (where estado = 'activo') n_activos,
-         sum(total) filter (where estado = 'activo') total_activos,
-         sum(sellos) filter (where estado = 'activo') sellos_activos,
-         (select nombre from tarj_paquetes x where x.clienta_id = t.id
-            order by (estado = 'activo') desc, ultima desc nulls last limit 1) paquete_actual,
-         max(ultima) ultima_cita,
-         min((proxima->>'fecha')::date) filter (where estado = 'activo' and proxima is not null) proxima_cita,
-         bool_or(estado = 'activo' and proxima is null) cita_abierta,
-         jsonb_agg(jsonb_build_object('nombre', nombre, 'sellos', sellos, 'total', total, 'estado', estado, 'mant', mant, 'regalo', regalo,
-           'supuesto', total_supuesto, 'tipo', tipo, 'proxima', proxima->>'fecha', 'ultima', ultima) order by orden) paquetes
-  from tarj_paquetes where clienta_id = t.id
-) p on true
-left join lateral (
-  select ingreso_paquetes from clientas_resumen where id = c.id
-) r on true
-left join lateral (
   -- Recibos de Zettle ligados por número de recibo, desde (a) las citas de CUALQUIER ficha de esta clienta (mismo celular y sucursal,
   -- porque hay fichas duplicadas) y (b) la descripción de sus eventos en el Google Calendar. Cada recibo cuenta una sola vez.
-  select count(*) n_recibos, sum(q.total) ingreso, max(q.fecha) ultima, array_agg(q.numero) numeros
+  select count(*) n_recibos, sum(q.total) ingreso, max(q.fecha) ultima, array_agg(q.numero) numeros,
+         string_agg(regexp_replace(lower(translate(coalesce(array_to_string(q.servicios, ' '), ''), 'áéíóúüñÁÉÍÓÚÜÑ', 'aeiouunaeiouun')), '[^a-z ]', ' ', 'g'), ' | ') conceptos
   from (
-    select z.zettle_uuid, z.total, z.fecha, z.numero
+    select z.zettle_uuid, z.total, z.fecha, z.numero, z.servicios
     from clientas cc
     join citas ci on ci.clienta_id = cc.id and ci.ticket_zettle ~ '[0-9]'
     cross join lateral regexp_matches(ci.ticket_zettle, '[0-9]{2,9}', 'g') mi
@@ -73,7 +59,7 @@ left join lateral (
       and right(regexp_replace(coalesce(cc.telefono, ''), '\D', '', 'g'), 10) = t.tel
     union
     -- números anotados en la descripción de los eventos del Google Calendar de esta clienta (tarj_recibos, 062)
-    select z.zettle_uuid, z.total, z.fecha, z.numero
+    select z.zettle_uuid, z.total, z.fecha, z.numero, z.servicios
     from tarj_recibos e
     cross join lateral unnest(e.recibos) n(num)
     join zettle_recibos z
@@ -84,12 +70,83 @@ left join lateral (
   ) q
 ) zt on true
 left join lateral (
+  select count(*) n_paquetes,
+         count(*) filter (where pq.estado = 'activo') n_activos,
+         sum(pq.total) filter (where pq.estado = 'activo') total_activos,
+         sum(pq.sellos) filter (where pq.estado = 'activo') sellos_activos,
+         (select x.nombre from tarj_paquetes x where x.clienta_id = t.id
+            order by (x.estado = 'activo') desc, x.ultima desc nulls last limit 1) paquete_actual,
+         max(pq.ultima) ultima_cita,
+         min((pq.proxima->>'fecha')::date) filter (where pq.estado = 'activo' and pq.proxima is not null) proxima_cita,
+         bool_or(pq.estado = 'activo' and pq.proxima is null) cita_abierta,
+         jsonb_agg(jsonb_build_object('nombre', pq.nombre, 'sellos', pq.sellos, 'total', pq.total, 'estado', pq.estado, 'mant', pq.mant, 'regalo', pq.regalo,
+           'supuesto', pq.total_supuesto, 'tipo', pq.tipo, 'proxima', pq.proxima->>'fecha', 'ultima', pq.ultima,
+           'ticket', (
+             exists (
+               select 1 from tarj_recibos e
+               cross join lateral unnest(e.recibos) n(num)
+               join zettle_recibos z on z.numero = n.num
+                and z.cuenta = case when e.sucursal in ('Valle', 'Polanco') then 'valle_polanco' else lower(e.sucursal) end
+                and abs(z.fecha - e.fecha) <= 180
+               where e.sucursal = t.sucursal and e.tel = t.tel
+                 and e.fecha in (select (s->>'fecha')::date from jsonb_array_elements(coalesce(pq.sesiones, '[]'::jsonb)) s where s->>'fecha' is not null))
+             or exists (
+               select 1 from unnest(regexp_split_to_array(btrim(regexp_replace(lower(translate(pq.nombre, 'áéíóúüñÁÉÍÓÚÜÑ', 'aeiouunaeiouun')), '[^a-z ]', ' ', 'g')), ' +')) w
+               where length(w) >= 5
+                 and w <> all (array['combo', 'paquete', 'sesiones', 'sesion', 'laser', 'promo', 'depilacion', 'mantenimiento', 'completo', 'completa', 'completas', 'cambia', 'regalo'])
+                 and position(w in coalesce(zt.conceptos, '')) > 0)
+           )) order by pq.orden) paquetes
+  from tarj_paquetes pq where pq.clienta_id = t.id
+) p on true
+left join lateral (
+  select ingreso_paquetes from clientas_resumen where id = c.id
+) r on true
+left join lateral (
   -- Tickets del POS del sistema (fuente manual) de esta clienta que NO son uno de los recibos de Zettle ya contados arriba
   select count(*) n, sum(tk.total) ingreso
   from tickets tk
   where tk.clienta_id = c.id and tk.fuente = 'manual'
     and not (array(select m[1]::bigint from regexp_matches(coalesce(tk.ticket_zettle, ''), '[0-9]{2,9}', 'g') m) && coalesce(zt.numeros, '{}'::bigint[]))
 ) pos on true;
+
+-- Recibos ligados a cada clienta (para listarlos en la ficha, junto a sus paquetes): los de Zettle (por número en citas o en eventos
+-- del Calendar) y los tickets del POS que no son ese mismo recibo. Misma lógica que las compras ligadas de la vista de arriba.
+create or replace view clientas_calendario_recibos as
+select t.id as tarj_id, x.numero, x.fecha, x.total, x.servicios, x.metodo_pago, x.origen
+from tarj_clientas t
+cross join lateral (
+  with zr as (
+    select z.numero, z.fecha, z.total, z.servicios, z.metodo_pago
+    from clientas cc
+    join citas ci on ci.clienta_id = cc.id and ci.ticket_zettle ~ '[0-9]'
+    cross join lateral regexp_matches(ci.ticket_zettle, '[0-9]{2,9}', 'g') mi
+    join zettle_recibos z
+      on z.numero = mi[1]::bigint
+     and z.cuenta = case when ci.sucursal_nombre in ('Valle', 'Polanco') then 'valle_polanco' else lower(ci.sucursal_nombre) end
+     and abs(z.fecha - ci.fecha) <= 180
+    where t.tel is not null and cc.sucursal_nombre = t.sucursal
+      and right(regexp_replace(coalesce(cc.telefono, ''), '\D', '', 'g'), 10) = t.tel
+    union
+    select z.numero, z.fecha, z.total, z.servicios, z.metodo_pago
+    from tarj_recibos e
+    cross join lateral unnest(e.recibos) n(num)
+    join zettle_recibos z
+      on z.numero = n.num
+     and z.cuenta = case when e.sucursal in ('Valle', 'Polanco') then 'valle_polanco' else lower(e.sucursal) end
+     and abs(z.fecha - e.fecha) <= 180
+    where t.tel is not null and e.sucursal = t.sucursal and e.tel = t.tel
+  )
+  select zr.numero, zr.fecha, zr.total, zr.servicios, zr.metodo_pago, 'zettle'::text origen from zr
+  union all
+  select null::bigint, tk.fecha, tk.total, tk.servicios, tk.metodo_pago, 'pos'::text
+  from tickets tk
+  where tk.fuente = 'manual'
+    and tk.clienta_id = (select c2.id from clientas c2
+                         where t.tel is not null and c2.sucursal_nombre = t.sucursal
+                           and right(regexp_replace(coalesce(c2.telefono, ''), '\D', '', 'g'), 10) = t.tel
+                         order by (c2.lat is not null) desc, c2.created_at limit 1)
+    and not (array(select m[1]::bigint from regexp_matches(coalesce(tk.ticket_zettle, ''), '[0-9]{2,9}', 'g') m) && coalesce((select array_agg(zr2.numero) from zr zr2), '{}'::bigint[]))
+) x;
 
 -- Detalle de los paquetes de una clienta (para la vista previa de su tarjeta en la ficha). Igual que la tarjeta real, sin token.
 create or replace view clientas_calendario_paquetes as

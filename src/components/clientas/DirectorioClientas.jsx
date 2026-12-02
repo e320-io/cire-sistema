@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { COLORES, fmt, fmtN } from "../../lib/constantes.js";
-import { Badge, Barra, colorSuc, estilos, estadoDe, fechaCorta, minRestantes, nombreLimpio, norm, paqActivos, posibleUpsell, porTerminar, textoSellos, zonaDe } from "./ui.jsx";
+import { Badge, Barra, colorSuc, estilos, estadoDe, fechaCorta, minRestantes, nombreLimpio, norm, paqActivos, posibleUpsell, porTerminar, sinTicket, sinTicketP, textoSellos, zonaDe } from "./ui.jsx";
+import ComprasLigadas from "./ComprasLigadas.jsx";
 import TarjetaPreview from "./TarjetaPreview.jsx";
 
 const CHIPS = [
@@ -8,7 +9,7 @@ const CHIPS = [
   ["activas", "Con paquete activo", (c) => c.n_paquetes_activos > 0],
   ["sin_cita", "Sin próxima cita", (c) => estadoDe(c) === "sin_cita"],
   ["por_terminar", "Paquete por terminar", porTerminar],
-  ["sin_compra", "Paquete activo sin compra ligada", (c) => c.n_paquetes_activos > 0 && !(c.ingreso_total > 0)],
+  ["sin_ticket", "Paquete sin ticket", sinTicket],
   ["upsell", "💡 Posible upsell", posibleUpsell],
   ["sin_domicilio", "Sin domicilio", (c) => c.lat == null],
   ["revisar", "Tarjeta por revisar", (c) => c.nivel === "revisar"],
@@ -107,7 +108,7 @@ function Paquetes({ c, T }) {
       {act.slice(0, 3).map((p, i) => (
         <div key={i}>
           <div style={{ display: "flex", justifyContent: "space-between", gap: 10, fontSize: 12 }}>
-            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 170 }}>{p.nombre}{p.mant ? " (mant.)" : ""}</span>
+            <span style={{ display: "flex", gap: 6, alignItems: "baseline", minWidth: 0 }}><span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 140 }}>{p.nombre}{p.mant ? " (mant.)" : ""}</span>{sinTicketP(p) && <span title="No hay un recibo de Zettle ligado a este paquete" style={{ color: "#f59e0b", fontSize: 10, whiteSpace: "nowrap" }}>⚠ sin ticket</span>}</span>
             <b style={{ whiteSpace: "nowrap" }}>{textoSellos(p)}</b>
           </div>
           {p.total ? <Barra valor={p.sellos} max={p.total} T={T} alto={4} /> : null}
@@ -154,12 +155,7 @@ function Ficha({ c, onClose, T, light, S }) {
           {fila("Colonia", c.colonia)}{fila("Alcaldía / municipio", c.alcaldia)}{fila("C.P.", c.cp)}
           {fila("Precisión en el mapa", PREC[c.geo_precision])}
         </> : <div style={{ fontSize: 13, color: T.faint }}>Sin domicilio. Hay que pedirle CP o colonia.</div>)}
-        {sec("COMPRAS LIGADAS", c.ingreso_total > 0 ? <>
-          {fila("Total", fmt(c.ingreso_total))}
-          {c.n_recibos_zettle > 0 && fila("Recibos de Zettle", `${c.n_recibos_zettle} · ${fmt(c.ingreso_zettle)}`)}
-          {c.ingreso_pos > 0 && fila("Tickets del POS (otros)", fmt(c.ingreso_pos))}
-          {fila("Última compra", c.ultima_compra && fechaCorta(c.ultima_compra))}
-        </> : <div style={{ fontSize: 13, color: T.faint }}>Sin compras ligadas. Se ligan con el número de recibo de Zettle que recepción anota en la descripción de la cita (Google Calendar) de la primera sesión.</div>)}
+        {sec("RECIBOS LIGADOS", <ComprasLigadas c={c} T={T} S={S} />)}
         {(c.como_nos_conocio || c.fecha_ingreso) && sec("OTROS", <>{fila("Cómo nos conoció", c.como_nos_conocio)}{fila("Fecha de ingreso", c.fecha_ingreso && fechaCorta(c.fecha_ingreso))}</>)}
       </div>
     </div>

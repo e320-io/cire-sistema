@@ -34,6 +34,10 @@ export const porTerminar = (c) => paqActivos(c).some((p) => p.total && p.total -
 const esCuerpoCompleto = (p) => norm(p.nombre).includes("cuerpo completo");
 export const paqUpsell = (c) => paqActivos(c).filter((p) => p.tipo === "laser" && !p.mant && !esCuerpoCompleto(p) && p.sellos >= 3);
 export const posibleUpsell = (c) => !paqActivos(c).some(esCuerpoCompleto) && paqUpsell(c).length > 0;
+// "Sin ticket": paquete ACTIVO de láser (no mantenimiento ni regalo) sin un recibo de Zettle ligado (ver la marca `ticket` de clientas_calendario).
+export const elegibleTicket = (p) => !!p && p.estado === "activo" && p.tipo === "laser" && !p.mant && !p.regalo;
+export const sinTicketP = (p) => elegibleTicket(p) && p.ticket === false;
+export const sinTicket = (c) => (c.paquetes || []).some(sinTicketP);
 export const minRestantes = (c) => { const r = paqActivos(c).filter((p) => p.total).map((p) => p.total - p.sellos); return r.length ? Math.min(...r) : null; };
 
 export function estilos(T, light) {
