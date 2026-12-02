@@ -4,7 +4,7 @@ import "leaflet/dist/leaflet.css";
 import "leaflet.heat";
 import { supabase } from "../../lib/supabase.js";
 import { COLORES, SUCURSALES_NAMES, fmtN } from "../../lib/constantes.js";
-import { Barra, estilos, pct } from "./ui.jsx";
+import { Barra, colorSuc, estilos, pct } from "./ui.jsx";
 
 // Coordenadas de las sucursales (migración 044; Oriente aproximada por su colonia).
 const SUC_COORD = {
@@ -126,7 +126,7 @@ export default function MapaClientas({ filas, suc, sucNames, T, light }) {
                 <thead><tr style={{ color: T.sub, textAlign: "right" }}><th style={{ textAlign: "left" }} />{RADIOS.map((r) => <th key={r}>≤{r} km</th>)}</tr></thead>
                 <tbody>{cercania.map((x) => (
                   <tr key={x.n} style={{ textAlign: "right", borderTop: `1px solid ${T.div}` }}>
-                    <td style={{ textAlign: "left", padding: "6px 0", color: COLORES[x.n], fontWeight: 600 }}>{x.n}</td>{x.r.map((p, i) => <td key={i}>{p}%</td>)}</tr>))}</tbody>
+                    <td style={{ textAlign: "left", padding: "6px 0", color: colorSuc(x.n, light), fontWeight: 600 }}>{x.n}</td>{x.r.map((p, i) => <td key={i}>{p}%</td>)}</tr>))}</tbody>
               </table>
               <div style={{ fontSize: 11, color: T.faint, marginTop: 8 }}>% de las clientas ubicadas que viven dentro de cada radio de su sucursal.</div>
             </details>)}

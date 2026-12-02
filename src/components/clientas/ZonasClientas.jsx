@@ -49,12 +49,12 @@ export default function ZonasClientas({ filas, T, light }) {
             <th key={k} style={th} onClick={() => setOrden({ k, dir: orden.k === k ? -orden.dir : ["zona", "alcaldia", "top"].includes(k) ? 1 : -1 })}>{l}{orden.k === k ? (orden.dir > 0 ? " ▲" : " ▼") : ""}</th>))}</tr></thead>
           <tbody>{ver.map((z) => (
             <tr key={z.zona} style={{ borderTop: `1px solid ${T.div}` }}>
-              <td style={{ ...td, fontWeight: 600 }}>{z.zona}</td>
+              <td style={{ ...td, fontWeight: 600 }}>{z.zona.replace(/^Colonia\s+/i, "")}</td>
               {nivel === "colonia" && <td style={{ ...td, color: T.sub }}>{z.alcaldia || "—"}</td>}
               <td style={{ ...td, textAlign: "right" }}>{fmtN(z.clientas)}</td>
               <td style={{ ...td, textAlign: "right" }}>{fmtN(z.activas)}</td>
               <td style={{ ...td, textAlign: "right", fontWeight: 600 }}>{z.ingreso ? fmt(z.ingreso) : "—"}</td>
-              <td style={{ ...td, textAlign: "right" }}>{z.ticket ? fmt(z.ticket) : "—"}</td>
+              <td style={{ ...td, textAlign: "right" }}>{z.ticket ? fmt(Math.round(z.ticket)) : "—"}</td>
               <td style={td}>{z.top}</td>
             </tr>))}
             {!ver.length && <tr><td colSpan={cols.length} style={{ padding: 30, textAlign: "center", color: T.faint }}>Aún no hay zonas con tantas clientas. Baja el mínimo.</td></tr>}

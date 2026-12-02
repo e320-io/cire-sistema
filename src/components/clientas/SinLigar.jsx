@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../../lib/supabase.js";
 import { COLORES, fmt, fmtN } from "../../lib/constantes.js";
-import { estilos, fechaCorta, norm } from "./ui.jsx";
+import { colorSuc, estilos, fechaCorta, norm } from "./ui.jsx";
 
 async function todo(vista, sucNames, desde) {
   const out = [];
@@ -77,7 +77,7 @@ export default function SinLigar({ suc, sucNames, T, light }) {
             {lista.slice(pg * POR, (pg + 1) * POR).map((r) => modo === "ventas" ? (
               <tr key={r.zettle_uuid} style={{ borderTop: `1px solid ${T.div}` }}>
                 <td style={td}>{fechaCorta(r.fecha)}</td>
-                <td style={{ ...td, color: COLORES[r.sucursal_nombre], fontWeight: 600 }}>{r.sucursal_nombre}</td>
+                <td style={{ ...td, color: colorSuc(r.sucursal_nombre, light), fontWeight: 600 }}>{r.sucursal_nombre}</td>
                 <td style={{ ...td, fontFamily: "monospace" }}>#{r.numero}</td>
                 <td style={td}>{(r.servicios || []).join(", ") || <span style={{ color: T.faint }}>—</span>}</td>
                 <td style={{ ...td, textAlign: "right", fontWeight: 600 }}>{fmt(r.total)}</td>
@@ -85,7 +85,7 @@ export default function SinLigar({ suc, sucNames, T, light }) {
               </tr>) : (
               <tr key={r.id} style={{ borderTop: `1px solid ${T.div}` }}>
                 <td style={td}>{fechaCorta(r.fecha)}</td>
-                <td style={{ ...td, color: COLORES[r.sucursal_nombre], fontWeight: 600 }}>{r.sucursal_nombre}</td>
+                <td style={{ ...td, color: colorSuc(r.sucursal_nombre, light), fontWeight: 600 }}>{r.sucursal_nombre}</td>
                 <td style={td}>{r.clienta_nombre}</td>
                 <td style={td}>{r.servicio}</td>
                 <td style={td}>{r.sesion_numero ?? "—"}</td>

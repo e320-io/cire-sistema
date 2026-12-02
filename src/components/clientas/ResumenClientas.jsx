@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { supabase } from "../../lib/supabase.js";
 import { COLORES, fmtN } from "../../lib/constantes.js";
-import { Barra, estilos, estadoDe, pct, porTerminar } from "./ui.jsx";
+import { Barra, colorSuc, estilos, estadoDe, pct, porTerminar } from "./ui.jsx";
 
 export default function ResumenClientas({ filas, suc, sucNames, T, light, irALista }) {
   const S = estilos(T, light);
@@ -53,9 +53,9 @@ export default function ResumenClientas({ filas, suc, sucNames, T, light, irALis
           {porSuc.map((x) => (
             <div key={x.s} style={{ marginBottom: 12 }}>
               <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, color: S.txt, marginBottom: 4 }}>
-                <b style={{ color: COLORES[x.s] }}>{x.s}</b><span>{pct(x.dom, x.total)}% <span style={{ color: T.faint }}>({fmtN(x.dom)} de {fmtN(x.total)})</span></span>
+                <b style={{ color: colorSuc(x.s, light) }}>{x.s}</b><span>{pct(x.dom, x.total)}% <span style={{ color: T.faint }}>({fmtN(x.dom)} de {fmtN(x.total)})</span></span>
               </div>
-              <Barra valor={x.dom} max={x.total} color={COLORES[x.s]} T={T} />
+              <Barra valor={x.dom} max={x.total} color={colorSuc(x.s, light)} T={T} />
             </div>))}
           <div style={{ fontSize: 12, color: T.faint, marginTop: 4 }}>
             El mapa y las zonas solo pueden mostrar clientas con domicilio. La forma más rápida de subir esto es pedir CP o colonia al activar su tarjeta.

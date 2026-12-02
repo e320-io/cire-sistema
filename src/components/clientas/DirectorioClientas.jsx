@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { COLORES, fmt, fmtN } from "../../lib/constantes.js";
-import { Badge, Barra, estilos, estadoDe, fechaCorta, minRestantes, norm, paqActivos, posibleUpsell, porTerminar, textoSellos, zonaDe } from "./ui.jsx";
+import { Badge, Barra, colorSuc, estilos, estadoDe, fechaCorta, minRestantes, nombreLimpio, norm, paqActivos, posibleUpsell, porTerminar, textoSellos, zonaDe } from "./ui.jsx";
 import TarjetaPreview from "./TarjetaPreview.jsx";
 
 const CHIPS = [
@@ -28,7 +28,7 @@ export default function DirectorioClientas({ filas, preset, setPreset, T, light 
     const nq = norm(q).trim();
     const out = filas.filter(f).filter((c) => !nq || norm([c.nombre, c.telefono, c.colonia, c.alcaldia, ...paqActivos(c).map((p) => p.nombre)].join(" ")).includes(nq));
     const val = {
-      nombre: (c) => norm(c.nombre), sucursal: (c) => c.sucursal_nombre, zona: (c) => norm(zonaDe(c)) || null,
+      nombre: (c) => norm(nombreLimpio(c.nombre)), sucursal: (c) => c.sucursal_nombre, zona: (c) => norm(zonaDe(c)) || null,
       paquetes: (c) => minRestantes(c), proxima: (c) => c.proxima_cita || null,
     }[orden.k];
     return out.sort((a, b) => {
@@ -75,8 +75,8 @@ export default function DirectorioClientas({ filas, preset, setPreset, T, light 
             {lista.slice(pg * POR_PAGINA, (pg + 1) * POR_PAGINA).map((c) => (
               <tr key={c.id} onClick={() => setFicha(c)} style={{ borderTop: `1px solid ${T.div}`, cursor: "pointer" }}
                 onMouseEnter={(e) => (e.currentTarget.style.background = T.hoverBg)} onMouseLeave={(e) => (e.currentTarget.style.background = "")}>
-                <td style={td}><div style={{ fontWeight: 600 }}>{c.nombre}</div><div style={{ fontSize: 11, color: T.faint }}>{c.telefono || "sin teléfono"}</div></td>
-                <td style={{ ...td, color: COLORES[c.sucursal_nombre], fontWeight: 600 }}>{c.sucursal_nombre}</td>
+                <td style={td}><div style={{ fontWeight: 600 }}>{nombreLimpio(c.nombre)}</div><div style={{ fontSize: 11, color: T.faint }}>{c.telefono || "sin teléfono"}</div></td>
+                <td style={{ ...td, color: colorSuc(c.sucursal_nombre, light), fontWeight: 600 }}>{c.sucursal_nombre}</td>
                 <td style={{ ...td, color: zonaDe(c) ? S.txt : T.faint }}>{zonaDe(c) || "—"}</td>
                 <td style={{ ...td, minWidth: 230 }}><Paquetes c={c} T={T} /></td>
                 <td style={td}>{c.proxima_cita ? fechaCorta(c.proxima_cita) : <span style={{ color: T.faint }}>—</span>}</td>
@@ -136,8 +136,8 @@ function Ficha({ c, onClose, T, light, S }) {
       <div onClick={(e) => e.stopPropagation()} style={{ width: "min(460px,100%)", height: "100%", overflowY: "auto", background: T.pageBg, padding: 22, boxShadow: "-8px 0 30px rgba(0,0,0,.3)" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
           <div>
-            <div style={{ fontSize: 20, fontWeight: 800, color: S.txt }}>{c.nombre}</div>
-            <div style={{ fontSize: 13, color: COLORES[c.sucursal_nombre], fontWeight: 600, marginTop: 2 }}>Cire {c.sucursal_nombre}</div>
+            <div style={{ fontSize: 20, fontWeight: 800, color: S.txt }}>{nombreLimpio(c.nombre)}</div>
+            <div style={{ fontSize: 13, color: colorSuc(c.sucursal_nombre, light), fontWeight: 600, marginTop: 2 }}>Cire {c.sucursal_nombre}</div>
           </div>
           <button onClick={onClose} style={{ ...S.chip(false), fontSize: 16, padding: "2px 10px" }}>✕</button>
         </div>
@@ -160,7 +160,7 @@ function Ficha({ c, onClose, T, light, S }) {
           {c.ingreso_pos > 0 && fila("Tickets del POS (otros)", fmt(c.ingreso_pos))}
           {fila("Última compra", c.ultima_compra && fechaCorta(c.ultima_compra))}
         </> : <div style={{ fontSize: 13, color: T.faint }}>Sin compras ligadas. Se ligan con el número de recibo de Zettle que recepción anota en la descripción de la cita (Google Calendar) de la primera sesión.</div>)}
-        {sec("OTROS", <>{fila("Cómo nos conoció", c.como_nos_conocio)}{fila("Fecha de ingreso", c.fecha_ingreso && fechaCorta(c.fecha_ingreso))}</>)}
+        {(c.como_nos_conocio || c.fecha_ingreso) && sec("OTROS", <>{fila("Cómo nos conoció", c.como_nos_conocio)}{fila("Fecha de ingreso", c.fecha_ingreso && fechaCorta(c.fecha_ingreso))}</>)}
       </div>
     </div>
   );

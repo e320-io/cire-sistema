@@ -1,5 +1,10 @@
 // Piezas compartidas de la pestaña Clientas: estados de la clienta, formato y estilos.
+import { COLORES } from "../../lib/constantes.js";
+// Color de texto por sucursal: el azul de Coapa casi no se lee sobre fondo oscuro, ahí se aclara
+export const colorSuc = (s, light) => (!light && s === "Coapa" ? "#8F89FF" : COLORES[s]);
 export const norm = (v) => String(v ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+// El título del evento del calendario trae emojis de estado (🧊 💰 🔁 ✅) pegados al nombre; se quitan al mostrar (en algunos equipos salen como un cuadro vacío).
+export const nombreLimpio = (n) => String(n || "").replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\u{FE0F}\u{200D}\u{20E3}]/gu, "").replace(/\s+/g, " ").trim();
 export const pct = (n, d) => (d ? Math.round((n / d) * 100) : 0);
 export const fechaCorta = (f) => {
   if (!f) return "";

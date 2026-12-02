@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { supabase } from "../../lib/supabase.js";
-import { fechaCorta } from "./ui.jsx";
+import { fechaCorta, nombreLimpio } from "./ui.jsx";
 
 // Vista previa de la tarjeta de lealtad de la clienta, igual que la que ve ella: un bloque por paquete con sus sellos.
 // Se arma con los mismos datos (tarj_*, vista clientas_calendario_paquetes). No usa el token de la tarjeta a propósito.
@@ -66,7 +66,7 @@ export default function TarjetaPreview({ c }) {
       {err && <div style={{ background: C.verdeMedio, color: "#fff", borderRadius: 14, padding: 12, fontSize: 12 }}>{err}</div>}
       {!paq && !err && <div style={{ color: "#fff", fontSize: 12, textAlign: "center", padding: 10 }}>Cargando tarjeta…</div>}
       {paq && <>
-        <div style={{ color: "#fff", fontSize: 15, fontWeight: 700, margin: "0 2px 10px" }}>Hola, {String(c.nombre).split(/\s+/)[0]} 👋</div>
+        <div style={{ color: "#fff", fontSize: 15, fontWeight: 700, margin: "0 2px 10px" }}>Hola, {nombreLimpio(c.nombre).split(/\s+/).find((w) => w.length > 1) || ""} 👋</div>
         {!activos.length && <div style={{ background: C.verdeMedio, color: "#fff", borderRadius: 14, padding: 12, fontSize: 12 }}>No tiene paquetes en curso.</div>}
         {activos.map((p, i) => <Paquete key={i} p={p} />)}
         {completos.length > 0 && (
