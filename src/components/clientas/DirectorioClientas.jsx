@@ -13,6 +13,8 @@ const CHIPS = [
   ["upsell", "💡 Posible upsell", posibleUpsell],
   ["sin_domicilio", "Sin domicilio", (c) => c.lat == null],
   ["revisar", "Tarjeta por revisar", (c) => c.nivel === "revisar"],
+  ["sin_telefono", "Sin teléfono", (c) => !c.telefono],
+  ["sin_ficha", "Sin ficha en el sistema", (c) => !c.clienta_id],
 ];
 const POR_PAGINA = 40;
 

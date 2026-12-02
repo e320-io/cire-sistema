@@ -5,10 +5,12 @@ import { Barra, colorSuc, estilos, estadoDe, pct, porTerminar, sinTicket } from 
 
 export default function ResumenClientas({ filas, suc, sucNames, T, light, irALista }) {
   const S = estilos(T, light);
-  const [sinUbicar, setSinUbicar] = useState(null);
+  const [sinUbicar, setSinUbicar] = useState(null); // { conTexto, sinTexto }
+  // Fichas con domicilio sin ubicar en el mapa (respeta la sucursal elegida): con dirección escrita y sin dirección escrita
   useEffect(() => {
-    supabase.from("clientas").select("id", { count: "exact", head: true }).eq("geo_precision", "sin_ubicar").then(({ count }) => setSinUbicar(count ?? null));
-  }, []);
+    const base = () => { const q = supabase.from("clientas").select("id", { count: "exact", head: true }).eq("geo_precision", "sin_ubicar"); return suc === "Todas" ? q.in("sucursal_nombre", sucNames) : q.eq("sucursal_nombre", suc); };
+    Promise.all([base().not("direccion", "is", null), base().is("direccion", null)]).then(([a, b]) => setSinUbicar({ conTexto: a.count ?? 0, sinTexto: b.count ?? 0 }));
+  }, [suc, sucNames.join(",")]);
 
   const n = filas.length;
   const conPaquete = filas.filter((c) => c.n_paquetes_activos > 0).length;
@@ -30,12 +32,12 @@ export default function ResumenClientas({ filas, suc, sucNames, T, light, irALis
   }).filter((x) => x.total);
 
   const calidad = [
-    ["Sin teléfono en el calendario", filas.filter((c) => !c.telefono).length, "No se les puede escribir ni empatar con su ficha.", null],
-    ["Sin ficha en el sistema", filas.filter((c) => !c.clienta_id).length, "Están en el calendario pero no en la base de clientas (no se empató su celular).", null],
-    ["Paquete sin ticket", filas.filter(sinTicket).length, "Alguno de sus paquetes activos no tiene un recibo de Zettle ligado (ni en sus eventos ni por el concepto del recibo). Puede estar anotado en otro lugar: revisa su ficha.", "sin_ticket"],
+    ["Sin teléfono en el calendario", filas.filter((c) => !c.telefono).length, "No se les puede escribir por WhatsApp ni empatar con su ficha. Hay que agregar su celular en el título de su evento del calendario.", "sin_telefono"],
+    ["Sin ficha en el sistema", filas.filter((c) => !c.clienta_id).length, "Están en el calendario, pero no hay una ficha con su celular en el sistema (POS): nunca se registraron ahí, el celular del calendario es distinto al de su ficha, o su ficha está en otra sucursal.", "sin_ficha"],
+    ["Paquete sin ticket", filas.filter(sinTicket).length, "Alguno de sus paquetes activos no tiene un recibo de Zettle ligado: ni en los eventos de sus sesiones, ni en el concepto de sus recibos, ni en el POS. Revisa su ficha.", "sin_ticket"],
     ["Sin domicilio", filas.filter((c) => c.lat == null).length, "Falta pedirles CP o colonia para ubicarlas en el mapa.", "sin_domicilio"],
     ["Tarjeta por revisar", filas.filter((c) => c.nivel === "revisar").length, "El cálculo de sus sellos tiene baja confianza: conviene que recepción lo confirme.", "revisar"],
-    ...(sinUbicar != null ? [["Direcciones que no se pudieron ubicar", sinUbicar, "Capturadas en el directorio pero el geocodificador no las encontró.", null]] : []),
+    ...(sinUbicar != null ? [["Direcciones que no se pudieron ubicar", sinUbicar.conTexto, "Tienen la dirección escrita, pero el mapa no la encontró: calle mal escrita, solo manzana y lote, o sin colonia." + (sinUbicar.sinTexto ? ` Además hay ${sinUbicar.sinTexto} fichas sin dirección escrita (la tiene el expediente).` : ""), null]] : []),
   ];
 
   return (

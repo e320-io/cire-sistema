@@ -9,6 +9,19 @@
 create index if not exists clientas_tel10_idx on clientas (sucursal_nombre, (right(regexp_replace(coalesce(telefono, ''), '\D', '', 'g'), 10)));
 analyze clientas;
 
+-- Auxiliares para decidir si un concepto (de un recibo de Zettle o de un ticket del POS) menciona el servicio de un paquete:
+-- compara palabras de 5+ letras del nombre del paquete (sin acentos, sin palabras genéricas como "combo" o "laser") contra el concepto.
+create or replace function cire_norm(t text) returns text language sql immutable as $$
+  select btrim(regexp_replace(lower(translate(coalesce(t, ''), 'áéíóúüñÁÉÍÓÚÜÑ', 'aeiouunaeiouun')), '[^a-z ]', ' ', 'g'))
+$$;
+create or replace function cire_menciona(paquete text, concepto text) returns boolean language sql immutable as $$
+  select exists (
+    select 1 from unnest(regexp_split_to_array(cire_norm(paquete), ' +')) w
+    where length(w) >= 5
+      and w <> all (array['combo', 'paquete', 'sesiones', 'sesion', 'laser', 'promo', 'depilacion', 'mantenimiento', 'completo', 'completa', 'completas', 'cambia', 'regalo'])
+      and position(w in cire_norm(concepto)) > 0)
+$$;
+
 create or replace view clientas_calendario as
 select
   t.id as id, t.sucursal as sucursal_nombre, t.tel as telefono, t.nombre, t.nivel, t.estricta,
@@ -27,7 +40,8 @@ select
   0 as n_tickets_sueltos, true as tiene_tarjeta,
   -- un elemento por paquete (sin sesiones): la lista muestra los sellos DESGLOSADOS, nunca la suma de paquetes.
   -- 'ticket' = el paquete tiene un recibo ligado: hay un número en el evento de alguna de sus sesiones, o el concepto de algún recibo
-  -- de la clienta menciona su servicio (así el ticket de un paquete nuevo anotado en la sesión 4 de otro paquete no lo deja "sin ticket").
+  -- de la clienta menciona su servicio (así el ticket de un paquete nuevo anotado en la sesión 4 de otro paquete no lo deja "sin ticket"),
+  -- o hay un ticket del POS que lo menciona o se registró cerca de su primera sesión.
   coalesce(p.paquetes, '[]'::jsonb) as paquetes,
   coalesce(zt.ingreso, 0) as ingreso_zettle,
   coalesce(zt.n_recibos, 0) as n_recibos_zettle,
@@ -70,6 +84,13 @@ left join lateral (
   ) q
 ) zt on true
 left join lateral (
+  -- Tickets del POS (fuente manual) de cualquier ficha de esta clienta (mismo celular y sucursal): conceptos y fechas, para la marca `ticket` de los paquetes
+  select string_agg(cire_norm(array_to_string(tk.servicios, ' ')), ' | ') conceptos, array_agg(tk.fecha) fechas
+  from clientas c2 join tickets tk on tk.clienta_id = c2.id and tk.fuente = 'manual'
+  where t.tel is not null and c2.sucursal_nombre = t.sucursal
+    and right(regexp_replace(coalesce(c2.telefono, ''), '\D', '', 'g'), 10) = t.tel -- misma expresión que clientas_tel10_idx (si cambia, la base no usa el índice)
+) posc on true
+left join lateral (
   select count(*) n_paquetes,
          count(*) filter (where pq.estado = 'activo') n_activos,
          sum(pq.total) filter (where pq.estado = 'activo') total_activos,
@@ -90,11 +111,12 @@ left join lateral (
                 and abs(z.fecha - e.fecha) <= 180
                where e.sucursal = t.sucursal and e.tel = t.tel
                  and e.fecha in (select (s->>'fecha')::date from jsonb_array_elements(coalesce(pq.sesiones, '[]'::jsonb)) s where s->>'fecha' is not null))
-             or exists (
-               select 1 from unnest(regexp_split_to_array(btrim(regexp_replace(lower(translate(pq.nombre, 'áéíóúüñÁÉÍÓÚÜÑ', 'aeiouunaeiouun')), '[^a-z ]', ' ', 'g')), ' +')) w
-               where length(w) >= 5
-                 and w <> all (array['combo', 'paquete', 'sesiones', 'sesion', 'laser', 'promo', 'depilacion', 'mantenimiento', 'completo', 'completa', 'completas', 'cambia', 'regalo'])
-                 and position(w in coalesce(zt.conceptos, '')) > 0)
+             or cire_menciona(pq.nombre, zt.conceptos)
+             -- el POS (calculado una vez por clienta en `posc`): un ticket manual cuyo concepto menciona el servicio,
+             -- o registrado a ≤45 días de la primera sesión del paquete
+             or cire_menciona(pq.nombre, posc.conceptos)
+             or exists (select 1 from unnest(coalesce(posc.fechas, '{}'::date[])) d
+                        where abs(d - (select min((s->>'fecha')::date) from jsonb_array_elements(coalesce(pq.sesiones, '[]'::jsonb)) s where s->>'fecha' is not null)) <= 45)
            )) order by pq.orden) paquetes
   from tarj_paquetes pq where pq.clienta_id = t.id
 ) p on true
