@@ -66,6 +66,22 @@ function EstadoFinanciero({sucursalesFiltro=null,sucursalesPropias=null,esAdmin=
   const[loadingComZettle,setLoadingComZettle]=useState(false);
   const[moverFila,setMoverFila]=useState(null);
   const[buscarCom,setBuscarCom]=useState("");
+  const[otrosMeses,setOtrosMeses]=useState(null);
+  const[buscandoOM,setBuscandoOM]=useState(false);
+  // Búsqueda en todos los meses (tickets de la sucursal) para ubicar a la clienta rápido.
+  useEffect(()=>{
+    const q=buscarCom.trim();
+    if(subtab!=="comisiones"||q.length<3){setOtrosMeses(null);return;}
+    let vivo=true;setBuscandoOM(true);
+    const t=setTimeout(async()=>{
+      const cols="comision_periodo,comision_monto,comision_terminal_override,comision_msi_override,id,fecha,ticket_zettle,sucursal_nombre,clienta_nombre,clienta,clienta_id,servicios,metodo_pago,total,usuario,created_at";
+      let{data,error}=await supabase.from("tickets").select(cols).ilike("sucursal_nombre",`%${sucSel}%`).neq("fuente","zettle").or(`clienta_nombre.ilike.%${q}%,clienta.ilike.%${q}%`).order("fecha",{ascending:false}).limit(200);
+      if(error){({data}=await supabase.from("tickets").select("id,fecha,ticket_zettle,sucursal_nombre,clienta_nombre,clienta,clienta_id,servicios,metodo_pago,total,usuario,created_at").ilike("sucursal_nombre",`%${sucSel}%`).neq("fuente","zettle").or(`clienta_nombre.ilike.%${q}%,clienta.ilike.%${q}%`).order("fecha",{ascending:false}).limit(200));}
+      if(!vivo)return;
+      setOtrosMeses((data||[]).map(t=>({...calcCom(t,ventas[sucSel]||0),clienta_id:t.clienta_id})));setBuscandoOM(false);
+    },350);
+    return()=>{vivo=false;clearTimeout(t);};
+  },[buscarCom,subtab,sucSel]);
   const[editMontoCom,setEditMontoCom]=useState(null);
   const[editMontoVal,setEditMontoVal]=useState("");
   const[editTerminalCom,setEditTerminalCom]=useState(null);
@@ -499,7 +515,7 @@ function EstadoFinanciero({sucursalesFiltro=null,sucursalesPropias=null,esAdmin=
     setEditMontoCom(null);
     await cargarComisiones();
   };
-  const mesesOpciones=(()=>{const res=[];let[y,m]=periodo.split("-").map(Number);for(let i=6;i>=1;i--){let mm=m-i,yy=y;if(mm<1){mm+=12;yy--;}res.push(`${yy}-${String(mm).padStart(2,"0")}`);}for(let i=1;i<=6;i++){let mm=m+i,yy=y;if(mm>12){mm-=12;yy++;}res.push(`${yy}-${String(mm).padStart(2,"0")}`);}return res;})();
+  const mesesOpciones=(()=>{const res=[];const[y,m]=hoyYM().split("-").map(Number);const ini=(2024)*12;for(let k=y*12+(m-1)+6;k>=ini;k--){res.push(`${Math.floor(k/12)}-${String(k%12+1).padStart(2,"0")}`);}return res;})();
   useEffect(()=>{cargarHistorial();},[]);
   useEffect(()=>{if((subtab==="mesames"||subtab==="proyeccion")&&historialCompleto.length===0)cargarHistorialCompleto();},[subtab]);
 
@@ -1177,14 +1193,37 @@ function EstadoFinanciero({sucursalesFiltro=null,sucursalesPropias=null,esAdmin=
                         </div>
                       :<button onClick={()=>setConfirmDelCom(r.id)} style={{background:"none",border:"none",color:"rgba(239,68,68,0.35)",cursor:"pointer",fontSize:"15px",padding:"2px 4px",lineHeight:1}} title="Eliminar">🗑</button>}
                   </div>
-                  {moverFila===r.id&&<div style={{position:"absolute",right:0,top:"100%",zIndex:50,background:light?"#fff":"#1e1e3a",border:`1px solid ${T.div}`,borderRadius:"10px",padding:"8px",boxShadow:"0 8px 24px rgba(0,0,0,0.3)",minWidth:"150px"}}>
+                  {moverFila===r.id&&<div style={{position:"absolute",right:0,top:"100%",zIndex:50,background:light?"#fff":"#1e1e3a",border:`1px solid ${T.div}`,borderRadius:"10px",padding:"8px",boxShadow:"0 8px 24px rgba(0,0,0,0.3)",minWidth:"190px",maxHeight:"320px",overflowY:"auto"}}>
                     <div style={{fontSize:"10px",letterSpacing:"1px",color:T.faint,marginBottom:"6px",padding:"0 4px"}}>MOVER A</div>
-                    {mesesOpciones.map((mes,i)=><button key={mes} onClick={()=>moverComision(r.id,mes)} style={{display:"block",width:"100%",textAlign:"left",padding:"7px 10px",background:"none",border:i===5?"1px solid rgba(255,255,255,0.08)":"none",borderLeft:"none",borderRight:"none",borderTop:i===6?"1px solid rgba(255,255,255,0.08)":"none",borderBottom:"none",borderRadius:"0",color:i<6?T.faint:T.text,cursor:"pointer",fontSize:"12px",fontFamily:"inherit"}} onMouseEnter={e=>e.target.style.background="rgba(39,33,232,0.1)"} onMouseLeave={e=>e.target.style.background="none"}>{i===5?"── ":i===6?"→ ":i<6?"← ":""}{etiq(mes)}</button>)}
+                    {mesesOpciones.map((mes)=>{const actual=(r.comision_periodo||r.fecha.slice(0,7))===mes;return<button key={mes} disabled={actual} onClick={()=>moverComision(r.id,mes)} style={{display:"block",width:"100%",textAlign:"left",padding:"7px 10px",background:mes===periodo?"rgba(39,33,232,0.08)":"none",border:"none",borderRadius:"0",color:actual?T.faint:T.text,cursor:actual?"default":"pointer",fontSize:"12px",fontFamily:"inherit",textTransform:"capitalize"}} onMouseEnter={e=>{if(!actual)e.currentTarget.style.background="rgba(39,33,232,0.15)"}} onMouseLeave={e=>e.currentTarget.style.background=mes===periodo?"rgba(39,33,232,0.08)":"none"}>{etiq(mes)}{actual?" ✓ (aquí está)":mes===periodo?" · mes que ves":""}</button>;})}
                     {r.comision_periodo&&<><div style={{height:"1px",background:T.div,margin:"4px 0"}}/>
                     <button onClick={()=>moverComision(r.id,null)} style={{display:"block",width:"100%",textAlign:"left",padding:"7px 10px",background:"none",border:"none",borderRadius:"6px",color:"#f97316",cursor:"pointer",fontSize:"11px",fontFamily:"inherit"}}>↩ Restaurar fecha original</button></>}
                   </div>}
                 </td>
               </tr>)}
+              {(()=>{const ids=new Set(comData.map(x=>x.id));const ot=(otrosMeses||[]).filter(r=>!ids.has(r.id));if(buscarCom.trim().length<3)return null;
+                return<>
+                  <tr><td colSpan={15} style={{padding:"14px 10px 6px",fontSize:"10px",letterSpacing:"1.5px",color:T.faint,fontWeight:700,borderTop:`2px solid ${T.div}`}}>{buscandoOM?"BUSCANDO EN OTROS MESES…":`EN OTROS MESES · ${ot.length} REGISTRO${ot.length!==1?"S":""}`}</td></tr>
+                  {ot.map(r=><tr key={"om"+r.id} style={{borderBottom:`1px solid ${T.div}`,opacity:0.92}}>
+                    <td style={{padding:"7px 10px",whiteSpace:"nowrap",color:T.muted}}>{r.fecha}</td>
+                    <td style={{padding:"7px 10px",whiteSpace:"nowrap",color:T.faint,fontSize:"11px"}}>{r.hora}</td>
+                    <td style={{padding:"7px 10px",fontFamily:"monospace",fontSize:"11px",color:T.faint,whiteSpace:"nowrap"}}>{r.recibo}</td>
+                    <td style={{padding:"7px 10px",fontWeight:500,whiteSpace:"nowrap"}}>{r.nombre}</td>
+                    <td style={{padding:"7px 10px",color:T.muted,whiteSpace:"nowrap"}}>{r.usuario}</td>
+                    <td style={{padding:"7px 10px",color:T.muted,maxWidth:"160px",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{r.servicios}</td>
+                    <td style={{padding:"7px 10px",whiteSpace:"nowrap",color:T.faint,fontSize:"11px"}}>{r.terminal}</td>
+                    <td style={{padding:"7px 10px",textAlign:"center",color:T.faint}}>{r.msi_meses||""}</td>
+                    <td style={{padding:"7px 10px",textAlign:"right",fontWeight:600}}>{fmt(r.monto)}</td>
+                    <td style={{padding:"7px 10px",textAlign:"right",color:"#f97316"}}>{r.com_base>0?`-${fmt(r.com_base)}`:"—"}</td>
+                    <td style={{padding:"7px 10px",textAlign:"right",color:"#f97316"}}>{r.com_msi>0?`-${fmt(r.com_msi)}`:"—"}</td>
+                    <td style={{padding:"7px 10px",textAlign:"right",fontWeight:700,color:"#f97316"}}>{r.com_terminal>0?`-${fmt(r.com_terminal)}`:"—"}</td>
+                    <td style={{padding:"7px 10px",textAlign:"right",fontWeight:600,color:"#10b981"}}>{fmt(r.monto_recibido)}</td>
+                    <td style={{padding:"7px 10px",textAlign:"right",color:T.faint}}>—</td>
+                    <td style={{padding:"7px 10px",whiteSpace:"nowrap"}}><div style={{display:"flex",gap:"4px"}}>
+                      <button className="btn-ghost" onClick={()=>onCambiarMes&&onCambiarMes((r.comision_periodo||r.fecha.slice(0,7)))} style={{fontSize:"11px",padding:"3px 8px"}}>Ir al mes</button>
+                    </div></td>
+                  </tr>)}
+                </>;})()}
             </tbody>
             <tfoot>{(()=>{const tot=comFiltrado.reduce((a,r)=>({monto:a.monto+r.monto,com_base:a.com_base+r.com_base,com_msi:a.com_msi+r.com_msi,com_terminal:a.com_terminal+r.com_terminal,monto_recibido:a.monto_recibido+r.monto_recibido,com_cosmetara:a.com_cosmetara+(r.com_cosmetara||0)}),{monto:0,com_base:0,com_msi:0,com_terminal:0,monto_recibido:0,com_cosmetara:0});const r2=v=>Math.round(v*100)/100;return(<tr style={{borderTop:`2px solid ${T.div}`,background:"rgba(255,255,255,0.04)"}}>
               <td colSpan={8} style={{padding:"10px",fontSize:"11px",fontWeight:700,letterSpacing:"1px",color:T.sub}}>TOTAL · {comFiltrado.length} registros{buscarCom.trim()?` (filtrado de ${comData.length})`:""}</td>
