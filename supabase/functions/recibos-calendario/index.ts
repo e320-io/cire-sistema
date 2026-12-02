@@ -30,15 +30,63 @@ async function token(): Promise<string> {
   return j.access_token;
 }
 
-// Números de recibo: "#4130", "recibo 4130", "ticket: 4130", "folio 4130". La validación real es después, contra los recibos de Zettle.
+// Números de recibo: "#4130", "recibo 4130", "ticket: 4130", "folio 4130" y el de Coapa: "T:4130", "t:4130", "T.4130" (a veces "T:00 4130"). La validación real es después, contra los recibos de Zettle.
 // Un evento puede traer DOS números (anticipo y liquidación): "#6920/6936", "#1750 y 1751", "#2978, #3002". Se captura el 1º y los que le siguen unidos por , / y e & +
-const RE_RECIBO = /(?:#|recibo|ticket|folio)\s*[:#.]?\s*(\d{2,6})\b((?:\s*(?:,|\/|y|e|&|\+)\s*#?\s*\d{2,6}\b)*)/gi;
+const RE_RECIBO = /(?:#|recibo|ticket|folio|\bt\s*[:.\-])\s*[:#.]?\s*(?:0{1,3}\s+)?(\d{2,6})\b((?:\s*(?:,|\/|y|e|&|\+)\s*(?:#|t\s*[:.])?\s*\d{2,6}\b)*)/gi;
 const limpia = (d: string) => String(d ?? "").replace(/<\s*(br|\/p|\/div|\/li)\s*\/?>/gi, "\n").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&")
   .replace(/🪪 TARJETA CIRE[\s\S]*$/, ""); // bloque que escribe la propia tarjeta
 const tel10 = (t: string) => { const m = String(t ?? "").replace(/[\s\-()+.]/g, "").match(/\d{10,}/); return m ? m[0].slice(-10) : null; };
 // Al cortar texto a N caracteres puede quedar la mitad de un emoji (par sustituto suelto): la base lo rechaza como JSON inválido.
 const sano = (t: string) => t.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "");
 const fechaMx = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" });
+
+
+// ── Búsqueda amplia (SOLO LECTURA, no escribe nada): ¿aparecen en CUALQUIER parte de los eventos los números de los recibos que siguen sin ligar? ──
+// Incluye eventos cancelados, ubicación e invitados, números sin prefijo (se descartan teléfonos y montos con $) y una ventana de fechas mayor.
+async function busquedaAmplia(s: { nombre: string; calendar_id: string }, tk: string, dDesde: number, dHasta: number) {
+  const cuentaDe = (n: string) => (n === "Valle" || n === "Polanco" ? "valle_polanco" : n.toLowerCase());
+  // deno-lint-ignore no-explicit-any
+  const todos: any[] = await (await sb("zettle_sin_cita?select=zettle_uuid,numero,fecha,total,sucursal_nombre&fecha=gte.2026-01-01&limit=3000")).json();
+  const mios = todos.filter((r) => cuentaDe(r.sucursal_nombre) === cuentaDe(s.nombre));
+  const porNumero = new Map<number, (typeof mios)[number]>(mios.map((r) => [Number(r.numero), r]));
+  const ahora = Date.now();
+  const quita = (t: string) => t.replace(/\$\s*[\d.,]+/g, " ").replace(/\b\d{2}[\s.-]?\d{4}[\s.-]?\d{4}\b/g, " ").replace(/\b\d{3}[\s.-]\d{3}[\s.-]\d{4}\b/g, " ").replace(/\b\d{10}\b/g, " ");
+  const PREF = /(?:#|recibo|ticket|folio|\bt\s*[:.\-])\s*[:#.]?\s*$/i;
+  type Hit = { numero: number; campo: string; estado: string; prefijo: boolean; fragmento: string; total: number };
+  const mejor = new Map<number, Hit>(); let eventos = 0, cancelados = 0, page = "";
+  do {
+    const u = new URL(`https://www.googleapis.com/calendar/v3/calendars/${enc(s.calendar_id)}/events`);
+    u.searchParams.set("timeMin", new Date(ahora - dDesde * 864e5).toISOString()); u.searchParams.set("timeMax", new Date(ahora + dHasta * 864e5).toISOString());
+    u.searchParams.set("singleEvents", "true"); u.searchParams.set("showDeleted", "true"); u.searchParams.set("maxResults", "2500"); if (page) u.searchParams.set("pageToken", page);
+    const r = await fetch(u, { headers: { Authorization: `Bearer ${tk}` } }); const j = await r.json();
+    if (!r.ok) throw new Error(`Google Calendar ${r.status}: ${JSON.stringify(j).slice(0, 200)}`);
+    for (const e of j.items ?? []) {
+      eventos++; if (e.status === "cancelled") cancelados++;
+      const ini = e.start?.dateTime ?? e.start?.date; const fEv = ini ? (e.start?.dateTime ? fechaMx(ini) : ini) : null;
+      const campos: Record<string, string> = { titulo: String(e.summary ?? ""), descripcion: limpia(e.description ?? ""), ubicacion: String(e.location ?? ""), invitados: JSON.stringify(e.attendees ?? []) };
+      for (const [campo, txt] of Object.entries(campos)) {
+        if (!/\d/.test(txt)) continue;
+        const lim = quita(txt);
+        for (const m of lim.matchAll(/(?<!\d)\d{2,6}(?!\d)/g)) {
+          const rec = porNumero.get(+m[0]); if (!rec) continue;
+          if (fEv && Math.abs((Date.parse(rec.fecha) - Date.parse(fEv)) / 864e5) > 180) continue;
+          const prefijo = PREF.test(lim.slice(Math.max(0, m.index! - 14), m.index!));
+          const h: Hit = { numero: rec.numero, campo, estado: e.status ?? "confirmed", prefijo, total: Number(rec.total),
+            fragmento: sano(lim.slice(Math.max(0, m.index! - 40), m.index! + 50).replace(/\s+/g, " ").trim()) };
+          const previo = mejor.get(h.numero);
+          if (!previo || (!previo.prefijo && h.prefijo)) mejor.set(h.numero, h); // se conserva el hallazgo más confiable (con prefijo)
+        }
+      }
+    }
+    page = j.nextPageToken ?? "";
+  } while (page);
+  const hits = [...mejor.values()]; const cuenta = (f: (h: Hit) => string) => hits.reduce((a: Record<string, number>, h) => ((a[f(h)] = (a[f(h)] || 0) + 1), a), {});
+  return { sucursal: s.nombre, recibos_sin_ligar_de_esta_cuenta: mios.length, eventos_leidos: eventos, de_ellos_cancelados: cancelados,
+    recibos_encontrados: hits.length, monto_encontrado: hits.reduce((a, h) => a + h.total, 0), por_campo: cuenta((h) => h.campo), por_estado: cuenta((h) => h.estado),
+    con_prefijo: hits.filter((h) => h.prefijo).length, sin_prefijo: hits.filter((h) => !h.prefijo).length,
+    ejemplos_sin_prefijo: hits.filter((h) => !h.prefijo).slice(0, 8).map((h) => ({ n: h.numero, campo: h.campo, estado: h.estado, fragmento: h.fragmento })),
+    ejemplos_con_prefijo: hits.filter((h) => h.prefijo).slice(0, 4).map((h) => ({ n: h.numero, campo: h.campo, estado: h.estado, fragmento: h.fragmento })) };
+}
 
 Deno.serve(async (req) => {
   if (!env("RECIBOS_KEY") || req.headers.get("x-key") !== env("RECIBOS_KEY")) return new Response("no", { status: 401 });
@@ -52,6 +100,11 @@ Deno.serve(async (req) => {
     const s = sucs.find((x: { nombre: string }) => x.nombre === solo); if (!s) return json({ error: "Esa sucursal no tiene calendario" }, 400);
 
     const tk = await token(); const ahora = Date.now();
+    if (q.get("calendarios") === "1") { // lista (solo nombres) de los calendarios a los que tiene acceso la cuenta del sistema
+      const cl = await (await fetch("https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250", { headers: { Authorization: `Bearer ${tk}` } })).json();
+      return json({ configurados: sucs.map((x: { nombre: string }) => x.nombre), calendarios_con_acceso: (cl.items ?? []).map((c: { summary: string; accessRole: string; id: string }) => ({ nombre: c.summary, rol: c.accessRole, es_de_una_sucursal: sucs.some((x: { calendar_id: string }) => x.calendar_id === c.id) })) });
+    }
+    if (q.get("amplia") === "1") return json(await busquedaAmplia(s, tk, +(q.get("desde") ?? 600), +(q.get("hasta") ?? 400)));
     const filas = new Map<string, Record<string, unknown>>(); let eventos = 0, conTexto = 0; const muestra: string[] = []; let page = "";
     do {
       const u = new URL(`https://www.googleapis.com/calendar/v3/calendars/${enc(s.calendar_id)}/events`);

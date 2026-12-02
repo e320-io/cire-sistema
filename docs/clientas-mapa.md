@@ -25,7 +25,8 @@ Zettle no trae datos de la clienta, así que **no se liga por celular**. Se liga
 - El cron de Zettle hacia `tickets` está apagado desde el 3-jul-2026; esas ventas sí están en `zettle_recibos`.
 
 - **Una clienta puede tener dos recibos** (anticipo y liquidación). Se usan **todos** los números de cada cita (`#2978, #3002`), de cada ticket del POS (`#1750 y 1751`, `#6920/6936`) y de cada evento del Calendar. Un recibo cuenta como ligado si lo menciona una cita, un evento o un ticket del POS (misma cuenta o sucursal) con fecha a ≤180 días (la liquidación suele ser semanas después de la primera sesión).
-- **Dónde está el hueco (dic-2026):** de los recibos de 2026 sin ligar, la gran mayoría son de **Coapa** (alrededor de 63% de sus recibos); Metepec, Polanco, Valle y Oriente tienen entre 3% y 14%. En Coapa el número casi no aparece en el calendario (se comprobó buscando recibos concretos en título y descripción) y el concepto de Zettle lleva el **nombre de la clienta**. Ligar por nombre solo rescataría ~20% de esos recibos, porque en el resto el concepto no trae un nombre reconocible.
+- **Formatos del número en el calendario:** `#4130`, `recibo 4130`, `ticket 4130`, `folio 4130` y el de **Coapa: `T:4130`** (también `t:4130` o `T.4130`). Un evento puede traer dos (anticipo y liquidación: `T:3932 T:4004`).
+- **Dónde está el hueco (dic-2026).** Primeras sesiones de 2026 cuyo evento trae número: Valle 77%, Metepec 75%, Polanco 73%, Oriente 60%, **Coapa 53%**. De los recibos de 2026 sin ligar (655, ≈$1.32 millones), **528 son de Coapa**. Se buscó el número en todo el calendario (título, descripción, ubicación, invitados, eventos cancelados, con y sin prefijo, ventana de ±180 días), en `citas` (ticket, anticipo, notas) y en los tickets del POS: lo que queda no aparece en ningún lado. En Coapa el concepto de Zettle suele llevar el **nombre de la clienta**; ligar por nombre solo rescataría ~20% de esos recibos.
 
 ## Cron y secretos (producción)
 Cinco cron de pg_cron, uno por sucursal, **después** de `sync-tarjetas` (11:00–11:20 UTC):
@@ -42,6 +43,7 @@ Cada uno llama a `.../functions/v1/recibos-calendario?suc=<Sucursal>` con el hea
 - Secreto: `RECIBOS_KEY` (`supabase secrets set RECIBOS_KEY=<valor>`). Usa además `GOOGLE_SERVICE_ACCOUNT_JSON`, que ya existe.
 - Para recrear un cron: `select cron.schedule('recibos-calendario-<suc>', '<min> 11 * * *', $$select net.http_post(url := '…/recibos-calendario?suc=<Sucursal>', headers := '{"Content-Type":"application/json","Authorization":"Bearer <anon key>","x-key":"<RECIBOS_KEY>"}'::jsonb, body := '{}'::jsonb, timeout_milliseconds := 90000);$$);`
 - Llamada manual con `?dry=1` calcula cifras sin escribir nada.
+- Modos de solo lectura para auditar: `?buscar=4824,4809` (dónde aparece cada número en título o descripción, en cualquier formato), `?amplia=1` (busca los recibos que siguen sin ligar en todo el evento, incluidos cancelados) y `?calendarios=1` (nombres de los calendarios a los que tiene acceso la cuenta).
 
 ## Orden de las migraciones
 `059` domicilio → `060` resumen → `061` zettle_recibos → `062` tarj_recibos → `063` vista del calendario → `064` sin ligar. Requieren las tablas `tarj_*` (051 en adelante) y `tarjetas_lealtad` (048). Son idempotentes (`if not exists` / `create or replace`).
