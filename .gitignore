@@ -12,3 +12,7 @@ metepec-calendar.ics
 coapa-calendar.ics
 clientas_meta_ads.csv
 reporte_proyecciones_*.xlsx
+
+# Geocodificación de clientas (domicilios = datos personales)
+.cache/
+scripts/data/
