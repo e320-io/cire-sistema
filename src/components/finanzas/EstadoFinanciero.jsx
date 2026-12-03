@@ -1266,6 +1266,20 @@ function EstadoFinanciero({sucursalesFiltro=null,sucursalesPropias=null,esAdmin=
             </div>
           );
         })()}
+        {(()=>{
+          const baja=(ventas[sucSel]||0)<UMBRAL_VENTA_COS;
+          const filas=[["Venta del mes ≥ $100,000 y el ticket incluye cera","10%",!baja],["Venta del mes ≥ $100,000 y otros servicios","5%",!baja],["Venta del mes < $100,000 (plano en todos los servicios)","3%",baja],["Ticket de solo productos","Pendiente",false]];
+          return<div style={{marginTop:"16px",padding:"18px 20px",background:light?"#f5fbfd":"rgba(73,184,211,0.06)",border:`1px solid ${light?"rgba(73,184,211,0.35)":"rgba(73,184,211,0.25)"}`,borderRadius:"12px"}}>
+            <div style={{fontSize:"11px",letterSpacing:"2px",color:"#49B8D3",fontWeight:700,marginBottom:"6px"}}>COMISIÓN COSMETARAS · CÓMO SE CALCULA</div>
+            <div style={{fontSize:"11px",color:T.faint,marginBottom:"12px"}}>Sobre el monto recibido (monto − comisión de terminal). Venta del mes de {sucSel}: <b style={{color:T.text}}>{fmt(ventas[sucSel]||0)}</b> → {baja?"aplica 3% plano":"aplica 10% con cera / 5% sin cera"}.</div>
+            <table style={{width:"100%",borderCollapse:"collapse",fontSize:"12px"}}><tbody>
+              {filas.map(([c,v,act])=><tr key={c} style={{borderTop:`1px solid ${T.div}`,background:act?"rgba(73,184,211,0.12)":"transparent"}}>
+                <td style={{padding:"7px 10px",color:act?T.text:T.muted,fontWeight:act?600:400}}>{c}{act?"  ← aplica este mes":""}</td>
+                <td style={{padding:"7px 10px",textAlign:"right",fontWeight:700,color:"#49B8D3"}}>{v}</td>
+              </tr>)}
+            </tbody></table>
+          </div>;
+        })()}
         </>}
       </div>
     </>}
