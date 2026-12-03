@@ -37,7 +37,7 @@ export default function ResumenClientas({ filas, suc, sucNames, T, light, irALis
     ["Paquete sin ticket", filas.filter(sinTicket).length, "Alguno de sus paquetes activos no tiene un recibo de Zettle ligado: ni en los eventos de sus sesiones, ni en el concepto de sus recibos, ni en el POS. Revisa su ficha.", "sin_ticket"],
     ["Sin domicilio", filas.filter((c) => c.lat == null).length, "Falta pedirles CP o colonia para ubicarlas en el mapa.", "sin_domicilio"],
     ["Tarjeta por revisar", filas.filter((c) => c.nivel === "revisar").length, "El cálculo de sus sellos tiene baja confianza: conviene que recepción lo confirme.", "revisar"],
-    ...(sinUbicar != null ? [["Direcciones que no se pudieron ubicar", sinUbicar.conTexto, "Tienen la dirección escrita, pero el mapa no la encontró: calle mal escrita, solo manzana y lote, o sin colonia." + (sinUbicar.sinTexto ? ` Además hay ${sinUbicar.sinTexto} fichas sin dirección escrita (la tiene el expediente).` : ""), null]] : []),
+    ...(sinUbicar != null ? [["Direcciones por corregir", sinUbicar.conTexto, "La dirección está escrita pero incompleta o con errores y el mapa no la ubicó. Se corrigen con «Corregir domicilio» en la lista (filtro Sin domicilio).", "sin_domicilio"]] : []),
   ];
 
   return (

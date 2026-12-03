@@ -18,6 +18,7 @@ for (const f of [".env.local", ".env"]) {
   for (const l of fs.readFileSync(p, "utf8").split("\n")) { const m = l.match(/^\s*([\w.-]+)\s*=\s*(.*)\s*$/); if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^["']|["']$/g, ""); }
 }
 const aplicar = process.argv.includes("--aplicar");
+const excluir = new Set(((process.argv.find((x) => x.startsWith("--excluir=")) || "").slice(10).split(",")).filter(Boolean).map(Number)); // --excluir=104,22 → esas direcciones (n) no se aplican
 const H = { apikey: process.env.VITE_SUPABASE_KEY, Authorization: "Bearer " + process.env.VITE_SUPABASE_KEY, "Content-Type": "application/json" };
 const REST = process.env.VITE_SUPABASE_URL + "/rest/v1/";
 
@@ -97,7 +98,11 @@ const componer = (g) => [calleDe(g.direccion_limpia), g.colonia, g.alcaldia_muni
 
 // ── proceso ──
 const mapa = new Map(JSON.parse(fs.readFileSync(path.join(dataDir, "direcciones_n_estable.json"), "utf8")).map((m) => [m.n, m]));
-const gem = fs.readdirSync(dataDir).filter((f) => /^gemini_lote_\d+\.json$/.test(f)).sort().flatMap((f) => JSON.parse(fs.readFileSync(path.join(dataDir, f), "utf8")));
+// Los lotes se leen en orden numérico; si una dirección (n) aparece en varios lotes (reintentos), vale la del lote más reciente.
+const porN = new Map();
+for (const f of fs.readdirSync(dataDir).filter((f) => /^gemini_lote_\d+\.json$/.test(f)).sort((a, b) => parseInt(a.match(/\d+/)[0]) - parseInt(b.match(/\d+/)[0])))
+  for (const g of JSON.parse(fs.readFileSync(path.join(dataDir, f), "utf8"))) porN.set(g.n, g);
+const gem = [...porN.values()];
 console.log(`${gem.length} direcciones devueltas por Gemini (${fs.readdirSync(dataDir).filter((f) => /^gemini_lote_/.test(f)).length} lote(s))`);
 
 const out = [], resumen = {};
@@ -129,7 +134,7 @@ for (const r of out.filter((x) => x.estado_proceso !== "lista" && !/no trae colo
 
 if (aplicar) {
   let n = 0;
-  for (const r of out.filter((x) => x.estado_proceso === "lista")) {
+  for (const r of out.filter((x) => x.estado_proceso === "lista" && !excluir.has(x.n))) {
     const campos = { lat: r.lat, lng: r.lng, geo_precision: r.geo_precision, geo_fuente: r.via, colonia: r.colonia, alcaldia: r.alcaldia, estado: r.estado, cp: r.cp, geo_actualizado: new Date().toISOString() };
     // el filtro geo_precision=eq.sin_ubicar garantiza que NUNCA se pisa una ubicación que ya existe
     const res = await fetch(REST + `clientas?id=eq.${r.id}&geo_precision=eq.sin_ubicar`, { method: "PATCH", headers: H, body: JSON.stringify(campos) });
