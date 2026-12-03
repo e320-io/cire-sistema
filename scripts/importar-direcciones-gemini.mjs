@@ -18,6 +18,7 @@ for (const f of [".env.local", ".env"]) {
   for (const l of fs.readFileSync(p, "utf8").split("\n")) { const m = l.match(/^\s*([\w.-]+)\s*=\s*(.*)\s*$/); if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^["']|["']$/g, ""); }
 }
 const aplicar = process.argv.includes("--aplicar");
+const METEPEC = process.argv.includes("--metepec"); // lotes de Metepec: metepec_gemini_N.json + metepec_n_estable.json (varias fichas por texto) → metepec_gemini_resultado.json
 const excluir = new Set(((process.argv.find((x) => x.startsWith("--excluir=")) || "").slice(10).split(",")).filter(Boolean).map(Number)); // --excluir=104,22 → esas direcciones (n) no se aplican
 const H = { apikey: process.env.VITE_SUPABASE_KEY, Authorization: "Bearer " + process.env.VITE_SUPABASE_KEY, "Content-Type": "application/json" };
 const REST = process.env.VITE_SUPABASE_URL + "/rest/v1/";
@@ -52,7 +53,7 @@ async function nominatim(q) {
   if (q in cache) return cache[q];
   const espera = 1100 - (Date.now() - ultima); if (espera > 0) await sleep(espera);
   ultima = Date.now();
-  const url = "https://nominatim.openstreetmap.org/search?" + new URLSearchParams({ q, format: "jsonv2", addressdetails: "1", limit: "3", countrycodes: "mx", viewbox: "-99.75,19.80,-98.80,19.00", bounded: "1" });
+  const url = "https://nominatim.openstreetmap.org/search?" + new URLSearchParams({ q, format: "jsonv2", addressdetails: "1", limit: "3", countrycodes: "mx", viewbox: "-99.95,19.80,-98.80,19.00", bounded: "1" });
   for (let i = 0; i < 3; i++) {
     try {
       const r = await fetch(url, { headers: { "User-Agent": "cire-sistema-geocoder/1.0", "Accept-Language": "es" }, signal: AbortSignal.timeout(20000) });
@@ -97,20 +98,23 @@ async function ubicar(maps, sucursal) {
 const componer = (g) => [calleDe(g.direccion_limpia), g.colonia, g.alcaldia_municipio, g.estado, g.cp].filter(Boolean).join(", ");
 
 // ── proceso ──
-const mapa = new Map(JSON.parse(fs.readFileSync(path.join(dataDir, "direcciones_n_estable.json"), "utf8")).map((m) => [m.n, m]));
+const mapa = METEPEC
+  ? new Map(JSON.parse(fs.readFileSync(path.join(dataDir, "metepec_n_estable.json"), "utf8")).map((m) => [m.n, { n: m.n, id: m.ids[0], ids: m.ids, direccion: m.texto, sucursal: "Metepec" }]))
+  : new Map(JSON.parse(fs.readFileSync(path.join(dataDir, "direcciones_n_estable.json"), "utf8")).map((m) => [m.n, m]));
+const RE_LOTE = METEPEC ? /^metepec_gemini_\d+\.json$/ : /^gemini_lote_\d+\.json$/;
 // Los lotes se leen en orden numérico; si una dirección (n) aparece en varios lotes (reintentos), vale la del lote más reciente.
 const porN = new Map();
-for (const f of fs.readdirSync(dataDir).filter((f) => /^gemini_lote_\d+\.json$/.test(f)).sort((a, b) => parseInt(a.match(/\d+/)[0]) - parseInt(b.match(/\d+/)[0])))
+for (const f of fs.readdirSync(dataDir).filter((f) => RE_LOTE.test(f)).sort((a, b) => parseInt(a.match(/\d+/)[0]) - parseInt(b.match(/\d+/)[0])))
   for (const g of JSON.parse(fs.readFileSync(path.join(dataDir, f), "utf8"))) porN.set(g.n, g);
 const gem = [...porN.values()];
-console.log(`${gem.length} direcciones devueltas por Gemini (${fs.readdirSync(dataDir).filter((f) => /^gemini_lote_/.test(f)).length} lote(s))`);
+console.log(`${gem.length} direcciones devueltas por Gemini (${fs.readdirSync(dataDir).filter((f) => RE_LOTE.test(f)).length} lote(s))`);
 
 const out = [], resumen = {};
 const cuenta = (k) => (resumen[k] = (resumen[k] || 0) + 1);
 for (const g of gem) {
   const orig = mapa.get(g.n);
   if (!orig) { cuenta("n desconocido"); continue; }
-  const base = { n: g.n, id: orig.id, original: orig.direccion, maps: g.maps_direccion || "", confianza_gemini: g.confianza };
+  const base = { n: g.n, id: orig.id, ids: orig.ids || [orig.id], original: orig.direccion, maps: g.maps_direccion || "", confianza_gemini: g.confianza };
   let u = null, via = null, motivo = "";
   // Vía A: Gemini la verificó en Google Maps (alta/media) → se ubica con la dirección completa de Maps
   if (g.verificada_en_maps && g.maps_direccion && ["alta", "media"].includes(g.confianza)) {
@@ -127,7 +131,7 @@ for (const g of gem) {
   out.push({ ...base, ...u, via, colonia: u.colonia || g.colonia || null, alcaldia: u.alcaldia || g.alcaldia_municipio || null, estado_proceso: "lista" }); cuenta("lista (" + via + ")");
 }
 fs.writeFileSync(cacheFile, JSON.stringify(cache));
-fs.writeFileSync(path.join(dataDir, "gemini_resultado.json"), JSON.stringify(out, null, 1));
+fs.writeFileSync(path.join(dataDir, METEPEC ? "metepec_gemini_resultado.json" : "gemini_resultado.json"), JSON.stringify(out, null, 1));
 console.log("Resumen:", resumen);
 for (const r of out.filter((x) => x.estado_proceso === "lista")) console.log(`  ✓ n${r.n} ${r.via === "gemini_texto+osm" ? "~" : " "}[${r.geo_precision}] ${r.original.slice(0, 34).padEnd(34)} → ${r.encontrado}`);
 for (const r of out.filter((x) => x.estado_proceso !== "lista" && !/no trae colonia/.test(x.estado_proceso))) console.log(`  ✗ n${r.n} ${r.original.slice(0, 34).padEnd(34)} ${r.estado_proceso}`);
@@ -137,8 +141,10 @@ if (aplicar) {
   for (const r of out.filter((x) => x.estado_proceso === "lista" && !excluir.has(x.n))) {
     const campos = { lat: r.lat, lng: r.lng, geo_precision: r.geo_precision, geo_fuente: r.via, colonia: r.colonia, alcaldia: r.alcaldia, estado: r.estado, cp: r.cp, geo_actualizado: new Date().toISOString() };
     // el filtro geo_precision=eq.sin_ubicar garantiza que NUNCA se pisa una ubicación que ya existe
-    const res = await fetch(REST + `clientas?id=eq.${r.id}&geo_precision=eq.sin_ubicar`, { method: "PATCH", headers: H, body: JSON.stringify(campos) });
-    if (res.ok) n++; else console.log("error", r.id, await res.text());
+    for (const id of r.ids || [r.id]) { // un texto puede ser de varias fichas de la misma clienta
+      const res = await fetch(REST + `clientas?id=eq.${id}&geo_precision=eq.sin_ubicar`, { method: "PATCH", headers: H, body: JSON.stringify(campos) });
+      if (res.ok) n++; else console.log("error", id, await res.text());
+    }
   }
   console.log(`Actualizadas en la base: ${n}`);
 }

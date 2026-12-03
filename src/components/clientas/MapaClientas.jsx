@@ -22,31 +22,12 @@ export default function MapaClientas({ filas, suc, sucNames, T, light }) {
   const mapEl = useRef(null), mapRef = useRef(null), capaRef = useRef(null);
   const [modo, setModo] = useState("calor");
   const [aprox, setAprox] = useState(false);
-  const [historicas, setHistoricas] = useState(false);
-  const [extra, setExtra] = useState([]);
   const [zona, setZona] = useState(null);
 
-  // Clientas del directorio (CSV) con domicilio que NO están en el calendario: opcionales.
-  useEffect(() => {
-    if (!historicas || extra.length) return;
-    (async () => {
-      const ids = sucNames.map((n) => SUCURSALES_NAMES.indexOf(n) + 1), out = [];
-      for (let from = 0; ; from += 1000) {
-        const { data } = await supabase.from("clientas_resumen").select("id,sucursal_nombre,colonia,alcaldia,lat,lng,geo_precision")
-          .not("lat", "is", null).in("sucursal_id", ids).order("id").range(from, from + 999);
-        out.push(...(data || [])); if (!data || data.length < 1000) break;
-      }
-      setExtra(out);
-    })();
-  }, [historicas]);
-
-  const puntos = useMemo(() => {
-    const enCal = new Set(filas.map((c) => c.clienta_id).filter(Boolean));
-    const todas = [...filas, ...(historicas ? extra.filter((c) => !enCal.has(c.id) && (suc === "Todas" || c.sucursal_nombre === suc)) : [])];
-    return todas.filter((c) => c.lat != null && (aprox || c.geo_precision !== "alcaldia"));
-  }, [filas, extra, historicas, aprox, suc]);
+  const puntos = useMemo(() => filas.filter((c) => c.lat != null && (aprox || c.geo_precision !== "alcaldia")), [filas, aprox]);
   const visibles = useMemo(() => (zona ? puntos.filter((c) => (c.alcaldia || c.colonia) === zona) : puntos), [puntos, zona]);
-  const totalConDom = filas.filter((c) => c.lat != null).length;
+  const calFilas = filas.filter((c) => !c.historica), nAnt = filas.length - calFilas.length;
+  const totalConDom = calFilas.filter((c) => c.lat != null).length;
 
   const top = useMemo(() => {
     const m = {};
@@ -98,10 +79,12 @@ export default function MapaClientas({ filas, suc, sucNames, T, light }) {
         <button style={S.chip(modo === "puntos")} onClick={() => setModo("puntos")}>📍 Puntos</button>
         <span style={{ flex: 1 }} />
         <label style={{ fontSize: 12, color: T.sub, cursor: "pointer" }}><input type="checkbox" checked={aprox} onChange={(e) => setAprox(e.target.checked)} /> Incluir ubicaciones aproximadas (solo alcaldía)</label>
-        <label style={{ fontSize: 12, color: T.sub, cursor: "pointer" }}><input type="checkbox" checked={historicas} onChange={(e) => setHistoricas(e.target.checked)} /> Sumar clientas históricas fuera del calendario</label>
+
       </div>
       <div style={{ ...S.card, padding: "10px 14px", fontSize: 12, color: T.sub }}>
-        Mostrando <b style={{ color: S.txt }}>{fmtN(visibles.length)}</b> clientas ubicadas. Del calendario, <b style={{ color: S.txt }}>{fmtN(totalConDom)}</b> de {fmtN(filas.length)} ({pct(totalConDom, filas.length)}%) tienen domicilio: el resto no aparece hasta capturarlo.
+        Mostrando <b style={{ color: S.txt }}>{fmtN(visibles.length)}</b> clientas ubicadas.{" "}
+        {nAnt ? <>Del calendario, <b style={{ color: S.txt }}>{fmtN(totalConDom)}</b> de {fmtN(calFilas.length)} ({pct(totalConDom, calFilas.length)}%); de las antiguas, <b style={{ color: S.txt }}>{fmtN(filas.filter((c) => c.historica && c.lat != null).length)}</b> de {fmtN(nAnt)}. El resto no aparece hasta capturar su domicilio.</>
+          : <>Del calendario, <b style={{ color: S.txt }}>{fmtN(totalConDom)}</b> de {fmtN(filas.length)} ({pct(totalConDom, filas.length)}%) tienen domicilio: el resto no aparece hasta capturarlo. Para ver también a las antiguas, elige «Todas (con antiguas)» arriba.</>}
         {zona && <> · Filtrando por <b style={{ color: S.txt }}>{zona}</b> <a style={{ cursor: "pointer", color: "#2721E8" }} onClick={() => setZona(null)}>quitar</a></>}
       </div>
 

@@ -14,8 +14,9 @@ const CHIPS = [
   ["upsell", "💡 Posible upsell", posibleUpsell],
   ["sin_domicilio", "Sin domicilio", (c) => c.lat == null],
   ["revisar", "Tarjeta por revisar", (c) => c.nivel === "revisar"],
-  ["sin_telefono", "Sin teléfono", (c) => !c.telefono],
-  ["sin_ficha", "Sin ficha en el sistema", (c) => !c.clienta_id],
+  ["sin_telefono", "Sin teléfono", (c) => !c.historica && !c.telefono],
+  ["sin_ficha", "Sin ficha en el sistema", (c) => !c.historica && !c.clienta_id],
+  ["antiguas", "Antiguas (fuera del calendario)", (c) => !!c.historica],
 ];
 const POR_PAGINA = 40;
 
@@ -65,7 +66,7 @@ export default function DirectorioClientas({ filas, preset, setPreset, T, light,
         <span style={{ fontSize: 12, color: T.sub }}><b style={{ color: S.txt }}>{fmtN(lista.length)}</b> clientas</span>
       </div>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-        {CHIPS.map(([k, l]) => (
+        {CHIPS.filter(([k]) => k !== "antiguas" || conteos.antiguas > 0).map(([k, l]) => (
           <button key={k} style={S.chip(preset === k)} onClick={() => setPreset(k)}>
             {l} <span style={{ opacity: 0.7, marginLeft: 4 }}>{fmtN(conteos[k])}</span>
           </button>))}
@@ -166,13 +167,14 @@ function Ficha({ c, onClose, T, light, S }) {
 
         {c.email && <div style={{ marginTop: 10, fontSize: 13 }}><a href={`mailto:${c.email}`} style={{ color: "#2721E8", textDecoration: "none" }}>✉ {c.email}</a></div>}
 
-        {sec("TARJETA WALLET · VISTA PREVIA", <TarjetaPreview c={c} T={T} />)}
+        {!c.historica && sec("TARJETA WALLET · VISTA PREVIA", <TarjetaPreview c={c} T={T} />)}
         {sec("DOMICILIO", c.lat != null || c.direccion ? <>
           {fila("Dirección capturada", c.direccion)}
           {fila("Colonia", c.colonia)}{fila("Alcaldía / municipio", c.alcaldia)}{fila("C.P.", c.cp)}
           {fila("Precisión en el mapa", PREC[c.geo_precision])}
         </> : <div style={{ fontSize: 13, color: T.faint }}>Sin domicilio. Hay que pedirle CP o colonia.</div>)}
-        {sec("RECIBOS LIGADOS", <ComprasLigadas c={c} T={T} S={S} />)}
+        {!c.historica && sec("RECIBOS LIGADOS", <ComprasLigadas c={c} T={T} S={S} />)}
+        {c.historica && <div style={{ marginTop: 18, fontSize: 12, color: T.faint }}>Clienta del POS que no está en el calendario: no tiene paquetes ni sellos aquí.</div>}
         {(c.como_nos_conocio || c.fecha_ingreso) && sec("OTROS", <>{fila("Cómo nos conoció", c.como_nos_conocio)}{fila("Fecha de ingreso", c.fecha_ingreso && fechaCorta(c.fecha_ingreso))}</>)}
       </div>
     </div>

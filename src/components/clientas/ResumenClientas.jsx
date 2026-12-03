@@ -1,22 +1,20 @@
-import { useEffect, useState } from "react";
-import { supabase } from "../../lib/supabase.js";
 import { COLORES, fmtN } from "../../lib/constantes.js";
 import { Barra, colorSuc, estilos, estadoDe, pct, porTerminar, sinTicket } from "./ui.jsx";
 
 export default function ResumenClientas({ filas, suc, sucNames, T, light, irALista }) {
   const S = estilos(T, light);
-  const [sinUbicar, setSinUbicar] = useState(null); // { conTexto, sinTexto }
-  // Fichas con domicilio sin ubicar en el mapa (respeta la sucursal elegida): con dirección escrita y sin dirección escrita
-  useEffect(() => {
-    const base = () => { const q = supabase.from("clientas").select("id", { count: "exact", head: true }).eq("geo_precision", "sin_ubicar"); return suc === "Todas" ? q.in("sucursal_nombre", sucNames) : q.eq("sucursal_nombre", suc); };
-    Promise.all([base().not("direccion", "is", null), base().is("direccion", null)]).then(([a, b]) => setSinUbicar({ conTexto: a.count ?? 0, sinTexto: b.count ?? 0 }));
-  }, [suc, sucNames.join(",")]);
-
-  const n = filas.length;
-  const conPaquete = filas.filter((c) => c.n_paquetes_activos > 0).length;
-  const sinCita = filas.filter((c) => estadoDe(c) === "sin_cita").length;
+  // Con el interruptor "Todas" prendido, `filas` trae también las clientas antiguas del POS (marcadas historica). Todo lo que depende del calendario
+  // (paquetes, citas, tarjeta, teléfono del calendario) se cuenta solo con las del calendario; el domicilio se cuenta con todas.
+  const cal = filas.filter((c) => !c.historica);
+  const nAnt = filas.length - cal.length;
+  const n = cal.length;
+  const conPaquete = cal.filter((c) => c.n_paquetes_activos > 0).length;
+  const sinCita = cal.filter((c) => estadoDe(c) === "sin_cita").length;
   const conDomicilio = filas.filter((c) => c.lat != null).length;
-  const terminar = filas.filter(porTerminar).length;
+  const terminar = cal.filter(porTerminar).length;
+  const sinPunto = filas.filter((c) => c.lat == null);
+  const porCorregir = sinPunto.filter((c) => (c.direccion || "").trim()).length; // dirección escrita que el mapa no ubicó
+  const sinDireccion = sinPunto.length - porCorregir;
 
   const kpi = (l, v, sub, color, onClick) => (
     <div onClick={onClick} style={{ ...S.card, cursor: onClick ? "pointer" : "default", borderTop: `3px solid ${color}` }}>
@@ -32,21 +30,20 @@ export default function ResumenClientas({ filas, suc, sucNames, T, light, irALis
   }).filter((x) => x.total);
 
   const calidad = [
-    ["Sin teléfono en el calendario", filas.filter((c) => !c.telefono).length, "No se les puede escribir por WhatsApp ni empatar con su ficha. Hay que agregar su celular en el título de su evento del calendario.", "sin_telefono"],
-    ["Sin ficha en el sistema", filas.filter((c) => !c.clienta_id).length, "Están en el calendario, pero no hay una ficha con su celular en el sistema (POS): nunca se registraron ahí, el celular del calendario es distinto al de su ficha, o su ficha está en otra sucursal.", "sin_ficha"],
-    ["Paquete sin ticket", filas.filter(sinTicket).length, "Alguno de sus paquetes activos no tiene un recibo de Zettle ligado: ni en los eventos de sus sesiones, ni en el concepto de sus recibos, ni en el POS. Revisa su ficha.", "sin_ticket"],
-    ["Sin domicilio", filas.filter((c) => c.lat == null).length, "Falta pedirles CP o colonia para ubicarlas en el mapa.", "sin_domicilio"],
-    ["Tarjeta por revisar", filas.filter((c) => c.nivel === "revisar").length, "El cálculo de sus sellos tiene baja confianza: conviene que recepción lo confirme.", "revisar"],
-    ...(sinUbicar != null ? [["Direcciones por corregir", sinUbicar.conTexto, "La dirección está escrita pero incompleta o con errores y el mapa no la ubicó. Se corrigen con «Corregir domicilio» en la lista (filtro Sin domicilio).", "sin_domicilio"]] : []),
+    ["Sin teléfono en el calendario", cal.filter((c) => !c.telefono).length, "No se les puede escribir por WhatsApp ni empatar con su ficha. Hay que agregar su celular en el título de su evento del calendario.", "sin_telefono"],
+    ["Sin ficha en el sistema", cal.filter((c) => !c.clienta_id).length, "Están en el calendario, pero no hay una ficha con su celular en el sistema (POS): nunca se registraron ahí, el celular del calendario es distinto al de su ficha, o su ficha está en otra sucursal.", "sin_ficha"],
+    ["Paquete sin ticket", cal.filter(sinTicket).length, "Alguno de sus paquetes activos no tiene un recibo de Zettle ligado: ni en los eventos de sus sesiones, ni en el concepto de sus recibos, ni en el POS. Revisa su ficha.", "sin_ticket"],
+    ["Sin domicilio", sinPunto.length, `${fmtN(sinDireccion)} no tienen dirección escrita y ${fmtN(porCorregir)} la tienen pero incompleta o con errores, así que el mapa no la ubicó. Se completan o corrigen con «Completar aquí» en la lista.`, "sin_domicilio"],
+    ["Tarjeta por revisar", cal.filter((c) => c.nivel === "revisar").length, "El cálculo de sus sellos tiene baja confianza: conviene que recepción lo confirme.", "revisar"],
   ];
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(200px,1fr))", gap: 12 }}>
-        {kpi("Clientas en el calendario", fmtN(n), suc === "Todas" ? "Todas las sucursales" : suc, "#2721E8", () => irALista("todas"))}
+        {kpi(nAnt ? "Clientas (calendario + antiguas)" : "Clientas en el calendario", fmtN(filas.length), nAnt ? `${fmtN(n)} del calendario · ${fmtN(nAnt)} antiguas` : (suc === "Todas" ? "Todas las sucursales" : suc), "#2721E8", () => irALista("todas"))}
         {kpi("Con paquete activo", fmtN(conPaquete), `${pct(conPaquete, n)}% de las clientas`, "#10b981", () => irALista("activas"))}
         {kpi("Sin próxima cita", fmtN(sinCita), terminar ? `${fmtN(terminar)} están por terminar su paquete` : "Con paquete activo y sin cita agendada", "#f59e0b", () => irALista("sin_cita"))}
-        {kpi("Con domicilio", `${pct(conDomicilio, n)}%`, `${fmtN(conDomicilio)} de ${fmtN(n)} ubicables en el mapa`, "#a855f7", () => irALista("sin_domicilio"))}
+        {kpi("Con domicilio", `${pct(conDomicilio, filas.length)}%`, `${fmtN(conDomicilio)} de ${fmtN(filas.length)} ubicadas en el mapa`, "#a855f7", () => irALista("sin_domicilio"))}
       </div>
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(320px,1fr))", gap: 12 }}>

@@ -16,6 +16,7 @@ export const zonaDe = (c) => c.colonia || c.alcaldia || "";
 // Estado de seguimiento de una clienta (lo que importa a recepción):
 //  agendada = paquete activo con próxima cita · sin_cita = paquete activo SIN próxima cita (hay que agendarla) · sin_paquete = nada activo.
 export function estadoDe(c) {
+  if (c.historica) return "antigua"; // clienta del POS que no está en el calendario
   if (c.n_paquetes_activos > 0) return c.proxima_cita ? "agendada" : "sin_cita";
   return "sin_paquete";
 }
@@ -23,6 +24,7 @@ export const ESTADO = {
   agendada: { l: "Agendada", c: "#10b981" },
   sin_cita: { l: "Sin próxima cita", c: "#f59e0b" },
   sin_paquete: { l: "Sin paquete activo", c: "#94a3b8" },
+  antigua: { l: "Antigua (fuera del calendario)", c: "#64748b" },
 };
 // Paquetes de la clienta (un elemento por paquete, nunca sumados). total = null en mantenimiento (no tiene tope de sesiones).
 export const paqActivos = (c) => (c.paquetes || []).filter((p) => p.estado === "activo");

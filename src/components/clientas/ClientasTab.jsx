@@ -29,6 +29,23 @@ async function cargarCalendario(sucNames) {
   return out.map((c) => (c.clienta_id && correos.has(c.clienta_id) ? { ...c, email: correos.get(c.clienta_id) } : c));
 }
 
+// Clientas "antiguas": fichas del POS que no están en el calendario, una fila por persona (vista clientas_historicas, migración 069).
+async function cargarHistoricas(sucNames) {
+  const out = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase.from("clientas_historicas")
+      .select("id,nombre,telefono,tel10,email,sucursal_nombre,colonia,alcaldia,cp,lat,lng,geo_precision,direccion,como_nos_conocio,fecha_ingreso")
+      .in("sucursal_nombre", sucNames).order("id").range(from, from + 999);
+    if (error) throw error;
+    out.push(...data);
+    if (data.length < 1000) break;
+  }
+  return out;
+}
+// Les da la misma forma que las clientas del calendario (sin paquetes ni sellos) para que lista, mapa, zonas y resumen las traten igual
+const comoFila = (h) => ({ ...h, historica: true, clienta_id: h.id, telefono: h.tel10 || h.telefono || null, nombre: h.nombre, nivel: null, n_paquetes: 0, n_paquetes_activos: 0,
+  sesiones_total: 0, sesiones_usadas: 0, paquetes: [], ingreso_total: 0, n_ventas: 0, proxima_cita: null, ultima_cita: null, tiene_tarjeta: false });
+
 const VISTAS = [["resumen", "📊", "Resumen"], ["mapa", "🗺", "Mapa"], ["clientas", "👥", "Clientas"], ["zonas", "📍", "Zonas"], ["ligar", "🔗", "Sin ligar"]];
 
 export default function ClientasTab({ sucNames = SUCURSALES_NAMES, usuario = null }) {
@@ -38,6 +55,8 @@ export default function ClientasTab({ sucNames = SUCURSALES_NAMES, usuario = nul
   const [suc, setSuc] = useState("Todas");
   const [preset, setPreset] = useState("todas"); // filtro rápido con el que se abre la lista de clientas
   const [cal, setCal] = useState(null);
+  const [todas, setTodas] = useState(false); // false = solo las del calendario · true = calendario + antiguas del POS
+  const [hist, setHist] = useState(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -45,9 +64,24 @@ export default function ClientasTab({ sucNames = SUCURSALES_NAMES, usuario = nul
       setError(/clientas_calendario|schema cache/i.test(e.message || "") ? "Falta aplicar la migración 063_clientas_calendario.sql en Supabase." : e.message));
   }, [sucNames.join(",")]);
 
+  useEffect(() => {
+    if (!todas || hist) return;
+    cargarHistoricas(sucNames).then(setHist).catch((e) => setError(/clientas_historicas|schema cache/i.test(e.message || "") ? "Falta aplicar la migración 069_clientas_historicas.sql en Supabase." : e.message));
+  }, [todas, sucNames.join(",")]);
+
   // Recarga las clientas sin vaciar la lista (se usa después de completar un dato desde la fila)
-  const recargar = async () => { try { setCal(await cargarCalendario(sucNames)); } catch (e) { setError(e.message); } };
-  const filas = useMemo(() => (cal || []).filter((c) => suc === "Todas" || c.sucursal_nombre === suc), [cal, suc]);
+  const recargar = async () => {
+    try { setCal(await cargarCalendario(sucNames)); if (hist) setHist(await cargarHistoricas(sucNames)); } catch (e) { setError(e.message); }
+  };
+  const filas = useMemo(() => {
+    const delCal = (cal || []).filter((c) => suc === "Todas" || c.sucursal_nombre === suc);
+    if (!todas || !hist) return delCal;
+    // una antigua se omite si ya está en el calendario (misma ficha o mismo celular en la misma sucursal)
+    const fichas = new Set((cal || []).map((c) => c.clienta_id).filter(Boolean));
+    const cels = new Set((cal || []).filter((c) => c.telefono).map((c) => c.sucursal_nombre + "|" + c.telefono));
+    const antiguas = hist.filter((h) => (suc === "Todas" || h.sucursal_nombre === suc) && !fichas.has(h.id) && !(h.tel10 && cels.has(h.sucursal_nombre + "|" + h.tel10))).map(comoFila);
+    return [...delCal, ...antiguas];
+  }, [cal, hist, todas, suc]);
   const irALista = (p) => { setPreset(p); setVista("clientas"); };
 
   return (
@@ -59,6 +93,11 @@ export default function ClientasTab({ sucNames = SUCURSALES_NAMES, usuario = nul
               color: vista === k ? S.txt : T.sub, borderBottom: `2px solid ${vista === k ? "#2721E8" : "transparent"}`, marginBottom: -1 }}>
               {ico} {l}
             </div>))}
+        </div>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", paddingBottom: 6, alignItems: "center" }}>
+          {[[false, "Activas (calendario)"], [true, "Todas (con antiguas)"]].map(([v, l]) => (
+            <button key={l} onClick={() => setTodas(v)} style={S.chip(todas === v)} title={v ? "Suma las clientas del POS que ya no están en el calendario, una por persona" : "Solo las clientas que están en el calendario"}>{l}</button>))}
+          {todas && !hist && !error && <span style={{ fontSize: 12, color: T.faint }}>cargando antiguas…</span>}
         </div>
         {sucNames.length > 1 && (
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", paddingBottom: 6 }}>
