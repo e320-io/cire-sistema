@@ -45,7 +45,10 @@ export default function AgendarNueva({ api, slug, sucursal, info, compra, onVolv
       // palabra porque los nombres no siempre van en el mismo orden ("Bikini Sexy" en la tienda, "Sexy Bikini Mujer" aquí).
       const palabras = norm((compra?.zonas || "").split(",")[0].replace(/\(.*\)/, "")).split(/\s+/).filter(Boolean);
       const item = palabras.length && j.grupos.filter((g) => !esCombo(g)).flatMap((g) => g.items).find((i) => palabras.every((w) => norm(i.nombre).split(/\s+/).includes(w)));
-      if (item) setQ(norm(item.nombre.replace(/\s*\(.*\)\s*$/, "")));
+      if (item) {
+        setQ(norm(item.nombre.replace(/\s*\(.*\)\s*$/, "")));
+        await cargarHorarios(item); // ya lo pagó: no tiene que elegirlo, va directo a día y hora
+      }
     });
   }, [paso]); // eslint-disable-line
 
@@ -55,14 +58,15 @@ export default function AgendarNueva({ api, slug, sucursal, info, compra, onVolv
     if (tel.replace(/\D/g, "").length < 10) return setErr("Escribe tu celular a 10 dígitos.");
     setErr(""); setPaso("servicio");
   };
-  const elegir = (s) => correr(async () => {
+  const cargarHorarios = async (s) => {
     const j = await api("disponibilidad_nueva", { servicioId: s.id });
     const fechas = Object.keys(j.dias);
     // Si no hay ningún espacio no es un error sin salida: la clienta ve la lista de espera en el paso de horarios.
     const especiales = j.especiales || {};
     const todas = [...new Set([...fechas, ...Object.keys(especiales)])].sort(); // un día con solo horarios especiales también se puede elegir
     setSv({ ...s, duracionMin: j.duracionMin }); setDias(j.dias); setEsp(especiales); setHorarios(j.horarios || {}); setDia(todas[0] || ""); setMes(todas[0] ? todas[0].slice(0, 7) : ""); setHora(""); setPaso("horarios");
-  });
+  };
+  const elegir = (s) => correr(() => cargarHorarios(s));
   const reservar = () => correr(async () => {
     const deCompra = compra ? { folio: compra.folio, vence: compra.vence, firma: compra.firma, zonas: compra.zonas, regalo: compra.regalo } : {};
     const j = await api("agendar", { nombre, telefono: tel, servicioId: sv.id, fecha: dia, hora, web, ...deCompra });
@@ -78,6 +82,14 @@ export default function AgendarNueva({ api, slug, sucursal, info, compra, onVolv
   const catalogo = (grupos || []).filter((g) => g.categoria !== "Empieza aquí");
   const busca = norm(q).trim();
   const resultados = busca ? catalogo.map((g) => ({ ...g, items: g.items.filter((i) => norm(i.nombre).includes(busca) || norm(g.categoria).includes(busca)) })).filter((g) => g.items.length) : catalogo;
+
+  // Aviso de una compra en la tienda en línea (ver leerCompra en AgendarPublico).
+  const avisoCompra = (pide) => compra && (
+    <div style={{ ...S.pildora, marginBottom: 12 }}>
+      🛍️ <b>¡Gracias por tu compra{compra.nombre ? `, ${compra.nombre.split(" ")[0]}` : ""}!</b> Ya pagaste {compra.zonas}
+      {compra.regalo ? ` + ${compra.regalo} de regalo` : ""}{compra.folio ? ` (folio ${compra.folio})` : ""}. {pide}{compra.firma ? ": no tienes que pagar anticipo" : ""}.
+    </div>
+  );
 
   const fila = (i) => (
     <button key={i.id} disabled={cargando} onClick={() => elegir(i)}
@@ -126,12 +138,7 @@ export default function AgendarNueva({ api, slug, sucursal, info, compra, onVolv
 
       {paso === "servicio" && (
         <>
-          {compra && (
-            <div style={{ ...S.pildora, marginBottom: 12 }}>
-              🛍️ <b>¡Gracias por tu compra{compra.nombre ? `, ${compra.nombre.split(" ")[0]}` : ""}!</b> Ya pagaste {compra.zonas}
-              {compra.regalo ? ` + ${compra.regalo} de regalo` : ""}{compra.folio ? ` (folio ${compra.folio})` : ""}. Elige el servicio de tu primera sesión, el día y la hora{compra.firma ? ": no tienes que pagar anticipo" : ""}.
-            </div>
-          )}
+          {avisoCompra("Elige el servicio de tu primera sesión, el día y la hora")}
           <div style={S.tarjeta}>
             <div style={{ fontWeight: 800, fontSize: 20, color: C.verde, marginBottom: 4 }}>Elige tu servicio</div>
             <div style={{ fontSize: 13, color: C.suave, marginBottom: 12 }}>Agendas tu 1ª sesión. La duración es la de cada sesión.</div>
@@ -163,8 +170,9 @@ export default function AgendarNueva({ api, slug, sucursal, info, compra, onVolv
 
       {paso === "horarios" && sv && (
         <>
+          {avisoCompra("Elige el día y la hora de tu primera sesión")}
           <div style={S.pildora}>
-            <span style={{ opacity: 0.85 }}>Tu servicio:</span> <b>{sv.nombre}</b> · {sv.duracionMin} min{pesos(sv.precio) ? ` · ${pesos(sv.precio)}` : ""}
+            <span style={{ opacity: 0.85 }}>Tu servicio:</span> <b>{sv.nombre}</b> · {sv.duracionMin} min{compra ? " · pagado en línea" : pesos(sv.precio) ? ` · ${pesos(sv.precio)}` : ""}
           </div>
           {!hayDias && (
           <div style={S.tarjeta}>
