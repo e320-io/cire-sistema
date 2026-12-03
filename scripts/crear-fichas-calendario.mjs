@@ -12,12 +12,13 @@ import { fileURLToPath } from "url";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SUC = { Coapa: 1, Valle: 2, Oriente: 3, Polanco: 4, Metepec: 5 };
-const [suc, flag] = process.argv.slice(2);
-if (!SUC[suc]) { console.error("Uso: node scripts/crear-fichas-calendario.mjs <Coapa|Valle|Oriente|Polanco|Metepec> [--aplicar]"); process.exit(1); }
-const aplicar = flag === "--aplicar";
+const [suc, ...flags] = process.argv.slice(2);
+const sinPaquete = flags.includes("--sin-paquete"); // incluye también a las que aún no tienen ningún paquete (solo celular y nombre completo)
+if (!SUC[suc]) { console.error("Uso: node scripts/crear-fichas-calendario.mjs <Coapa|Valle|Oriente|Polanco|Metepec> [--aplicar] [--sin-paquete]"); process.exit(1); }
+const aplicar = flags.includes("--aplicar");
 
 const candidatas = `from clientas_calendario v
-  where v.clienta_id is null and v.sucursal_nombre = '${suc}' and v.telefono ~ '^[0-9]{10}$' and cire_nom2(v.nombre) like '% %' and v.n_paquetes > 0
+  where v.clienta_id is null and v.sucursal_nombre = '${suc}' and v.telefono ~ '^[0-9]{10}$' and cire_nom2(v.nombre) like '% %' and ${sinPaquete ? "true" : "v.n_paquetes > 0"}
     and not exists (select 1 from clientas c where c.sucursal_nombre = v.sucursal_nombre and cire_nom2(c.nombre) = cire_nom2(v.nombre))
     and not exists (select 1 from clientas c where right(regexp_replace(coalesce(c.telefono, ''), '\\D', '', 'g'), 10) = v.telefono)`;
 const nombre = `initcap(btrim(regexp_replace(regexp_replace(v.nombre, '[^[:alpha:] ]', ' ', 'g'), ' +', ' ', 'g')))`;
