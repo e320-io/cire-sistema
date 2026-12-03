@@ -6923,7 +6923,7 @@ function Dashboard({session=null,onLogout,sucursalesFiltro=null,sucursalesPropia
         {tab==="pos"&&<div style={{display:"flex",flexDirection:"column",gap:"16px"}}><div style={{fontSize:"11px",letterSpacing:"2px",color:T.sub}}>SELECCIONA SUCURSAL</div><div style={{display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:"14px"}}>{USUARIOS_DASH.map(s=><div key={s.id} className="glass" style={{padding:"24px 20px",cursor:"pointer",borderColor:`${s.color}44`,textAlign:"center"}} onClick={()=>setPosSuc(s)} onMouseEnter={e=>e.currentTarget.style.borderColor=s.color} onMouseLeave={e=>e.currentTarget.style.borderColor=`${s.color}44`}><div style={{width:"40px",height:"40px",borderRadius:"12px",background:`${s.color}22`,border:`1px solid ${s.color}44`,margin:"0 auto 12px",display:"flex",alignItems:"center",justifyContent:"center",fontSize:"18px"}}>🖥</div><div style={{fontSize:"15px",fontWeight:700,marginBottom:"4px"}}>{s.nombre}</div><div style={{fontSize:"11px",color:T.sub}}>Ver POS →</div></div>)}</div></div>}
 
         {/* ═══ CLIENTAS (mapa, lista, zonas y ventas ligadas) ═══ */}
-        {tab==="clientas"&&<ClientasTab sucNames={sucNames}/>}
+        {tab==="clientas"&&<ClientasTab sucNames={sucNames} usuario={session?.usuario}/>}
 
         {/* ═══ FINANZAS ═══ */}
         {tab==="finanzas"&&<EstadoFinanciero

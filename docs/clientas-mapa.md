@@ -68,3 +68,10 @@ Qué escribe cada uno: `importar-clientas-geo.mjs` completa datos vacíos (email
 - Mapa base: Esri gris (CARTO ya exige API key).
 - A fecha de dic-2026 quedaron **172 clientas de Polanco sin ubicar** (84 sin texto de dirección y 88 con texto irrecuperable). Se decidió dejarlas así.
 - Siguiente paso pendiente: pedir **CP o colonia** en la tarjeta de lealtad o en `/agendar`; hoy solo Polanco tiene domicilios.
+
+## Completar lo que falta desde la lista (captura)
+En la pestaña Clientas, los filtros **Sin teléfono**, **Paquete sin ticket** y **Sin domicilio** (y Sin ficha) muestran la columna «Completar aquí» con campos en la misma fila. Al guardar, la lista se recarga y la fila sale sola cuando ya no le falta nada. Solo lo ve quien entra al dashboard (la recepción del POS no ve la pestaña).
+- **Celular** → tabla `clientas_ajustes` (el Calendar no se modifica). Se sugiere el de su ficha si existe.
+- **Ticket** → tabla `clientas_recibos_manuales` (por clienta y paquete, hasta 4 recibos). Se valida contra `zettle_recibos_consulta` en la cuenta de Zettle de su sucursal y que el recibo esté a ≤180 días de la primera sesión. Se sugieren los 6 recibos sin ligar más cercanos. Las vistas `clientas_calendario`, `zettle_sin_cita` y `clientas_calendario_recibos` lo toman como una evidencia más.
+- **Domicilio** → su ficha en `clientas` (`geo_fuente='equipo'`, `domicilio_capturado_por/en`); se ubica en el mapa al guardar. Si no tiene ficha se crea (`ficha_origen='dashboard'`, requiere celular).
+- Código: `src/lib/captura.js`, `src/lib/domicilio.js`, `src/components/clientas/CompletarCampos.jsx`. Migraciones 063 (tablas y vistas), 064, 068.

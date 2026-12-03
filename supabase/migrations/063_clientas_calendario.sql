@@ -9,6 +9,28 @@
 create index if not exists clientas_tel10_idx on clientas (sucursal_nombre, (right(regexp_replace(coalesce(telefono, ''), '\D', '', 'g'), 10)));
 analyze clientas;
 
+-- Captura desde la pestaña Clientas (el equipo completa lo que falta en la misma fila). Tablas escritas con la clave pública, como el resto de la app.
+-- Celular de una clienta del calendario que no lo trae en el título de su evento: el calendario es la fuente y no se modifica desde aquí,
+-- así que se guarda aparte y las vistas lo usan como "celular efectivo".
+create table if not exists clientas_ajustes (
+  tarj_id        uuid primary key,                                  -- tarj_clientas.id (estable entre lecturas del calendario)
+  telefono       text not null check (telefono ~ '^[0-9]{10}$'),
+  capturado_por  text,
+  capturado_en   timestamptz not null default now()
+);
+-- Número(s) de recibo de Zettle capturados a mano para un paquete (anticipo y liquidación); las vistas lo tratan como un recibo más ligado.
+create table if not exists clientas_recibos_manuales (
+  id             uuid primary key default gen_random_uuid(),
+  tarj_id        uuid not null,
+  sucursal       text not null,
+  paquete_nombre text not null,
+  fecha_ref      date,                                              -- primera sesión del paquete (referencia)
+  numeros        bigint[] not null,
+  capturado_por  text,
+  capturado_en   timestamptz not null default now()
+);
+create unique index if not exists clientas_recibos_manuales_paquete on clientas_recibos_manuales (tarj_id, paquete_nombre);
+
 -- Auxiliares para decidir si un concepto (de un recibo de Zettle o de un ticket del POS) menciona el servicio de un paquete:
 -- compara palabras de 5+ letras del nombre del paquete (sin acentos, sin palabras genéricas como "combo" o "laser") contra el concepto.
 create or replace function cire_norm(t text) returns text language sql immutable as $$
@@ -59,15 +81,21 @@ select
   zt.ultima as ultima_compra,
   coalesce(pos.ingreso, 0) as ingreso_pos,
   -- cómo se empató la ficha: 'celular' (misma sucursal), 'otra_sucursal' (mismo celular, ficha de otra sucursal) o 'nombre' (nombre completo único; conviene verificar)
-  c.via as ficha_via, c.ficha_sucursal as ficha_sucursal
-from tarj_clientas t
+  c.via as ficha_via, c.ficha_sucursal as ficha_sucursal,
+  -- celular capturado a mano en el dashboard (el calendario no lo traía) y el de la ficha empatada (para sugerirlo)
+  t.tel_manual as telefono_manual, c.ficha_telefono as ficha_telefono
+from (
+  -- celular efectivo: el del título del evento o, si no lo trae, el capturado a mano (clientas_ajustes)
+  select tc.id, tc.sucursal, coalesce(tc.tel, aj.telefono) as tel, tc.nombre, tc.nivel, tc.estricta, (tc.tel is null and aj.telefono is not null) as tel_manual
+  from tarj_clientas tc left join clientas_ajustes aj on aj.tarj_id = tc.id
+) t
 left join lateral (
   -- Ficha de la clienta en `clientas`: (1) mismo celular en la misma sucursal; (2) mismo celular en OTRA sucursal (si hay varias, la de la sucursal
   -- con su última cita; la ficha NO se mueve de sucursal porque sus paquetes, tickets y citas llevan esa sucursal); (3) mismo nombre completo
   -- en la misma sucursal, solo si es único (evita confundir homónimas).
   select * from (
     select c.id, c.colonia, c.alcaldia, c.cp, c.lat, c.lng, c.geo_precision, c.direccion, c.como_nos_conocio, c.fecha_ingreso, c.created_at,
-           c.sucursal_nombre as ficha_sucursal, (c.lat is not null) as tiene_geo,
+           c.sucursal_nombre as ficha_sucursal, c.telefono as ficha_telefono, (c.lat is not null) as tiene_geo,
            case when c.sucursal_nombre = t.sucursal then 1 else 2 end as rango,
            case when c.sucursal_nombre = t.sucursal then 'celular' else 'otra_sucursal' end as via,
            (select max(ci.fecha) from citas ci where ci.clienta_id = c.id) as ultima_cita_ficha
@@ -75,7 +103,7 @@ left join lateral (
     where t.tel is not null and right(regexp_replace(coalesce(c.telefono, ''), '\D', '', 'g'), 10) = t.tel
     union all
     select c.id, c.colonia, c.alcaldia, c.cp, c.lat, c.lng, c.geo_precision, c.direccion, c.como_nos_conocio, c.fecha_ingreso, c.created_at,
-           c.sucursal_nombre, (c.lat is not null), 3, 'nombre', (select max(ci.fecha) from citas ci where ci.clienta_id = c.id)
+           c.sucursal_nombre, c.telefono, (c.lat is not null), 3, 'nombre', (select max(ci.fecha) from citas ci where ci.clienta_id = c.id)
     from clientas c
     where c.sucursal_nombre = t.sucursal and cire_nom2(c.nombre) = cire_nom2(t.nombre) and cire_nom2(t.nombre) like '% %'
       and (select count(*) from clientas c3 where c3.sucursal_nombre = t.sucursal and cire_nom2(c3.nombre) = cire_nom2(t.nombre)) = 1
@@ -108,6 +136,15 @@ left join lateral (
      and z.cuenta = case when e.sucursal in ('Valle', 'Polanco') then 'valle_polanco' else lower(e.sucursal) end
      and abs(z.fecha - e.fecha) <= 180
     where t.tel is not null and e.sucursal = t.sucursal and e.tel = t.tel
+    union
+    -- números capturados a mano en el dashboard para esta clienta (clientas_recibos_manuales)
+    select z.zettle_uuid, z.total, z.fecha, z.numero, z.servicios
+    from clientas_recibos_manuales m
+    cross join lateral unnest(m.numeros) n(num)
+    join zettle_recibos z
+      on z.numero = n.num
+     and z.cuenta = case when m.sucursal in ('Valle', 'Polanco') then 'valle_polanco' else lower(m.sucursal) end
+    where m.tarj_id = t.id
   ) q
 ) zt on true
 left join lateral (
@@ -129,6 +166,7 @@ left join lateral (
          bool_or(pq.estado = 'activo' and pq.proxima is null) cita_abierta,
          jsonb_agg(jsonb_build_object('nombre', pq.nombre, 'sellos', pq.sellos, 'total', pq.total, 'estado', pq.estado, 'mant', pq.mant, 'regalo', pq.regalo,
            'supuesto', pq.total_supuesto, 'tipo', pq.tipo, 'proxima', pq.proxima->>'fecha', 'ultima', pq.ultima,
+           'primera', (select min((s->>'fecha')::date) from jsonb_array_elements(coalesce(pq.sesiones, '[]'::jsonb)) s where s->>'fecha' is not null),
            'ticket', (
              exists (
                select 1 from tarj_recibos e
@@ -139,6 +177,10 @@ left join lateral (
                where e.sucursal = t.sucursal and e.tel = t.tel
                  and e.fecha in (select (s->>'fecha')::date from jsonb_array_elements(coalesce(pq.sesiones, '[]'::jsonb)) s where s->>'fecha' is not null))
              or cire_menciona(pq.nombre, zt.conceptos)
+             -- un número capturado a mano para este paquete (existe en Zettle de la cuenta de la sucursal)
+             or exists (select 1 from clientas_recibos_manuales m cross join lateral unnest(m.numeros) n(num)
+                        join zettle_recibos z on z.numero = n.num and z.cuenta = case when m.sucursal in ('Valle', 'Polanco') then 'valle_polanco' else lower(m.sucursal) end
+                        where m.tarj_id = t.id and m.paquete_nombre = pq.nombre)
              -- el POS (calculado una vez por clienta en `posc`): un ticket manual cuyo concepto menciona el servicio,
              -- o registrado a ≤45 días de la primera sesión del paquete
              or cire_menciona(pq.nombre, posc.conceptos)
@@ -162,7 +204,11 @@ left join lateral (
 -- del Calendar) y los tickets del POS que no son ese mismo recibo. Misma lógica que las compras ligadas de la vista de arriba.
 create or replace view clientas_calendario_recibos as
 select t.id as tarj_id, x.numero, x.fecha, x.total, x.servicios, x.metodo_pago, x.origen
-from tarj_clientas t
+from (
+  -- celular efectivo: el del título del evento o, si no lo trae, el capturado a mano (clientas_ajustes)
+  select tc.id, tc.sucursal, coalesce(tc.tel, aj.telefono) as tel, tc.nombre, tc.nivel, tc.estricta, (tc.tel is null and aj.telefono is not null) as tel_manual
+  from tarj_clientas tc left join clientas_ajustes aj on aj.tarj_id = tc.id
+) t
 cross join lateral (
   with zr as (
     select z.numero, z.fecha, z.total, z.servicios, z.metodo_pago
@@ -184,6 +230,14 @@ cross join lateral (
      and z.cuenta = case when e.sucursal in ('Valle', 'Polanco') then 'valle_polanco' else lower(e.sucursal) end
      and abs(z.fecha - e.fecha) <= 180
     where t.tel is not null and e.sucursal = t.sucursal and e.tel = t.tel
+    union
+    select z.numero, z.fecha, z.total, z.servicios, z.metodo_pago
+    from clientas_recibos_manuales m
+    cross join lateral unnest(m.numeros) n(num)
+    join zettle_recibos z
+      on z.numero = n.num
+     and z.cuenta = case when m.sucursal in ('Valle', 'Polanco') then 'valle_polanco' else lower(m.sucursal) end
+    where m.tarj_id = t.id
   )
   select zr.numero, zr.fecha, zr.total, zr.servicios, zr.metodo_pago, 'zettle'::text origen from zr
   union all

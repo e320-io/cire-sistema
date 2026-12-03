@@ -1,7 +1,7 @@
 -- Consultas para detectar qué NO está ligado entre ventas de Zettle y citas (pestaña Clientas > "Sin ligar").
 -- Solo lectura. Requiere 061_zettle_recibos.sql y 062_tarj_recibos.sql (y la tabla tickets del POS).
 
--- Recibos de Zettle sin ligar: ni una cita del sistema, ni un evento del Google Calendar, ni un ticket del POS (misma cuenta/sucursal, fecha a ≤180 días)
+-- Recibos de Zettle sin ligar: ni una cita del sistema, ni un evento del Google Calendar, ni un ticket del POS (misma cuenta/sucursal, fecha a ≤180 días), ni un número capturado a mano en el dashboard
 -- trae ese número. Cada campo puede traer DOS números (anticipo y liquidación) y se revisan todos.
 create or replace view zettle_sin_cita as
 select z.zettle_uuid, z.sucursal_nombre, z.numero, z.fecha, z.servicios, z.total, z.metodo_pago
@@ -25,6 +25,10 @@ where not exists (
     and m[1]::bigint = z.numero
     and t.sucursal_nombre = z.sucursal_nombre
     and abs(z.fecha - t.fecha) <= 180
+) and not exists (
+  select 1 from clientas_recibos_manuales m
+  where z.numero = any (m.numeros)
+    and z.cuenta = case when m.sucursal in ('Valle', 'Polanco') then 'valle_polanco' else lower(m.sucursal) end
 );
 
 -- Citas de cobro (la sesión en que se vendió el paquete) ya completadas, sin número de recibo de Zettle.

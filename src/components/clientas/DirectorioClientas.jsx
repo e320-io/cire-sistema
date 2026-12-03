@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { COLORES, fmt, fmtN } from "../../lib/constantes.js";
 import { Badge, Barra, colorSuc, estilos, estadoDe, fechaCorta, minRestantes, nombreLimpio, norm, paqActivos, posibleUpsell, porTerminar, sinTicket, sinTicketP, textoSellos, zonaDe } from "./ui.jsx";
 import ComprasLigadas from "./ComprasLigadas.jsx";
+import CompletarCampos from "./CompletarCampos.jsx";
 import TarjetaPreview from "./TarjetaPreview.jsx";
 
 const CHIPS = [
@@ -18,7 +19,7 @@ const CHIPS = [
 ];
 const POR_PAGINA = 40;
 
-export default function DirectorioClientas({ filas, preset, setPreset, T, light }) {
+export default function DirectorioClientas({ filas, preset, setPreset, T, light, usuario, onGuardado }) {
   const S = estilos(T, light);
   const [q, setQ] = useState("");
   const [orden, setOrden] = useState({ k: "nombre", dir: 1 });
@@ -47,7 +48,13 @@ export default function DirectorioClientas({ filas, preset, setPreset, T, light 
   const pages = Math.max(1, Math.ceil(lista.length / POR_PAGINA));
   const pg = Math.min(pag, pages - 1);
 
+  // Con estos filtros la fila trae campos para completar lo que falta, ahí mismo
+  const QUE = { sin_telefono: "telefono", sin_ticket: "ticket", sin_domicilio: "domicilio", sin_ficha: "domicilio" };
+  const que = QUE[preset];
+  const [aviso, setAviso] = useState("");
+  const guardado = async (msg) => { setAviso(msg); setTimeout(() => setAviso(""), 8000); await onGuardado?.(); };
   const cols = [["nombre", "Clienta"], ["sucursal", "Sucursal"], ["zona", "Zona"], ["paquetes", "Paquetes activos y sellos"], ["proxima", "Próxima cita"], [null, "Estado"]];
+  const colsVista = que ? [...cols, [null, "Completar aquí"]] : cols;
   const th = { padding: "10px 10px", textAlign: "left", fontSize: 11, color: T.sub, fontWeight: 600, whiteSpace: "nowrap", position: "sticky", top: 0, background: T.pageBg, zIndex: 1 };
   const td = { padding: "10px", verticalAlign: "middle" };
 
@@ -71,7 +78,7 @@ export default function DirectorioClientas({ filas, preset, setPreset, T, light 
         </div>)}
       <div style={{ ...S.card, padding: 0, overflow: "auto", maxHeight: 620 }}>
         <table style={{ borderCollapse: "collapse", width: "100%", fontSize: 13, color: S.txt }}>
-          <thead><tr>{cols.map(([k, l]) => (
+          <thead><tr>{colsVista.map(([k, l]) => (
             <th key={l} style={{ ...th, cursor: k ? "pointer" : "default" }} onClick={k ? () => setOrden({ k, dir: orden.k === k ? -orden.dir : 1 }) : undefined}>
               {l}{orden.k === k ? (orden.dir > 0 ? " ▲" : " ▼") : ""}</th>))}</tr></thead>
           <tbody>
@@ -84,8 +91,10 @@ export default function DirectorioClientas({ filas, preset, setPreset, T, light 
                 <td style={{ ...td, minWidth: 230 }}><Paquetes c={c} T={T} /></td>
                 <td style={td}>{c.proxima_cita ? fechaCorta(c.proxima_cita) : <span style={{ color: T.faint }}>—</span>}</td>
                 <td style={td}><Badge k={estadoDe(c)} /></td>
+                {que && <td style={{ ...td, minWidth: 310, verticalAlign: "top", cursor: "default" }} onClick={(e) => e.stopPropagation()}>
+                  <CompletarCampos c={c} que={que} usuario={usuario} onGuardado={guardado} T={T} light={light} /></td>}
               </tr>))}
-            {!lista.length && <tr><td colSpan={cols.length} style={{ padding: 30, textAlign: "center", color: T.faint }}>Sin resultados</td></tr>}
+            {!lista.length && <tr><td colSpan={colsVista.length} style={{ padding: 30, textAlign: "center", color: T.faint }}>Sin resultados</td></tr>}
           </tbody>
         </table>
       </div>
@@ -96,6 +105,7 @@ export default function DirectorioClientas({ filas, preset, setPreset, T, light 
           <button style={S.chip(false)} disabled={pg >= pages - 1} onClick={() => setPag(pg + 1)}>Siguiente →</button>
         </div>)}
 
+      {aviso && <div style={{ position: "fixed", right: 24, bottom: 24, zIndex: 6000, maxWidth: 380, padding: "12px 16px", borderRadius: 12, fontSize: 13, background: "#10b981", color: "#fff", boxShadow: "0 8px 24px rgba(0,0,0,.25)" }}>✓ {aviso}</div>}
       {ficha && <Ficha c={ficha} onClose={() => setFicha(null)} T={T} light={light} S={S} />}
     </div>
   );

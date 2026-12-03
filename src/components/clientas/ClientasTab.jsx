@@ -23,7 +23,7 @@ async function cargarCalendario(sucNames) {
 
 const VISTAS = [["resumen", "📊", "Resumen"], ["mapa", "🗺", "Mapa"], ["clientas", "👥", "Clientas"], ["zonas", "📍", "Zonas"], ["ligar", "🔗", "Sin ligar"]];
 
-export default function ClientasTab({ sucNames = SUCURSALES_NAMES }) {
+export default function ClientasTab({ sucNames = SUCURSALES_NAMES, usuario = null }) {
   const { light, T } = useT();
   const S = estilos(T, light);
   const [vista, setVista] = useState("resumen");
@@ -37,6 +37,8 @@ export default function ClientasTab({ sucNames = SUCURSALES_NAMES }) {
       setError(/clientas_calendario|schema cache/i.test(e.message || "") ? "Falta aplicar la migración 063_clientas_calendario.sql en Supabase." : e.message));
   }, [sucNames.join(",")]);
 
+  // Recarga las clientas sin vaciar la lista (se usa después de completar un dato desde la fila)
+  const recargar = async () => { try { setCal(await cargarCalendario(sucNames)); } catch (e) { setError(e.message); } };
   const filas = useMemo(() => (cal || []).filter((c) => suc === "Todas" || c.sucursal_nombre === suc), [cal, suc]);
   const irALista = (p) => { setPreset(p); setVista("clientas"); };
 
@@ -62,7 +64,7 @@ export default function ClientasTab({ sucNames = SUCURSALES_NAMES }) {
         : <>
           {vista === "resumen" && <ResumenClientas filas={filas} suc={suc} sucNames={sucNames} T={T} light={light} irALista={irALista} />}
           {vista === "mapa" && <MapaClientas key={light ? "claro" : "oscuro"} filas={filas} suc={suc} sucNames={sucNames} T={T} light={light} />}
-          {vista === "clientas" && <DirectorioClientas filas={filas} preset={preset} setPreset={setPreset} T={T} light={light} />}
+          {vista === "clientas" && <DirectorioClientas filas={filas} preset={preset} setPreset={setPreset} T={T} light={light} usuario={usuario} onGuardado={recargar} />}
           {vista === "zonas" && <ZonasClientas filas={filas} T={T} light={light} />}
           {vista === "ligar" && <SinLigar suc={suc} sucNames={sucNames} T={T} light={light} />}
         </>}
