@@ -3,7 +3,7 @@
 
 export type Plantilla = { name: string; body: string; ejemplo: string[]; imagen?: boolean }; // imagen = lleva una imagen en el encabezado
 
-export const PLANTILLAS: Record<"nueva" | "comprobante" | "reagendada" | "espera" | "tienda", Plantilla> = {
+export const PLANTILLAS: Record<"nueva" | "comprobante" | "reagendada" | "espera" | "tienda" | "confirmacion" | "confirmacionSimple" | "indicaciones" | "diaSesion", Plantilla> = {
   nueva: {
     name: "agenda_cita_nueva",
     body: "📅 Nueva cita agendada en línea en CIRE {{1}}.\n\nClienta: {{2}}\nCelular: {{3}}\nServicio: {{4}}\nCuándo: {{5}}\nEstatus: {{6}}\n\nYa quedó en el calendario de la sucursal.",

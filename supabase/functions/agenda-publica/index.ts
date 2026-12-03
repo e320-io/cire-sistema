@@ -10,7 +10,7 @@
 //   sucursales    {}                                              -> { sucursales: [{ slug, nombre }] }
 //   servicios     { slug }                                        -> { grupos: [{ categoria, items: [{ id, nombre, precio, duracionMin }] }] }
 //   disponibilidad_nueva { slug, servicioId }                     -> { duracionMin, dias, especiales, horarios }  (especiales = terminan hasta 15 min después del cierre; requieren aprobación)
-//   agendar       { slug, nombre, telefono, servicioId, fecha, hora, [folio, vence, firma, zonas, regalo] } -> { ok, fecha, hora, horaFin, servicio, reservaId, anticipo, pagado, reagendarHoras }
+//   agendar       { slug, nombre, telefono, servicioId, fecha, hora, [folio, vence, firma, zonas, regalo, total, pago, extraIds] } -> { ok, fecha, hora, horaFin, servicio, reservaId, anticipo, pagado, reagendarHoras }
 //                 Con folio + firma válidos (compra en ciredepilacion.com/tienda) la cita se crea como 💰 pagada y sin anticipo.
 //   espera        { slug, nombre, telefono, servicioId, dias: ['sab'], franja, comentario } -> { ok }  (lista de espera: la clienta que no encontró horario)
 //   espera_listar / espera_conteo / espera_actualizar  { usuario, hash, ... }  -> equipo (recepción) con usuario + hash de system_users
@@ -339,6 +339,11 @@ async function listarServicios(cfg: Cfg): Promise<Servicio[]> {
   lista.sort((a, b) => Number(/^combo/i.test(b.categoria)) - Number(/^combo/i.test(a.categoria))); // sort estable: combos (promos) primero
   return [VALORACION, ...lista];
 }
+// Servicios extra de una misma cita (zona de regalo de una compra en línea). Máximo 3.
+async function extrasPorIds(cfg: Cfg, ids: unknown): Promise<Servicio[]> {
+  const lista = (Array.isArray(ids) ? ids : []).map(String).filter(Boolean).slice(0, 3);
+  return Promise.all(lista.map((id) => servicioPorId(cfg, id)));
+}
 async function servicioPorId(cfg: Cfg, id: string): Promise<Servicio> {
   if (id === "valoracion") return VALORACION;
   if (!/^\d+$/.test(String(id))) falla("Elige un servicio.");
@@ -624,8 +629,11 @@ async function accion(b: Record<string, string>) {
 
     case "disponibilidad_nueva": {
       const sv = await servicioPorId(cfg, b.servicioId);
-      const d = await disponibilidad(cfg, sv.duracionMin, "", cfg.anticipacion_nueva_horas, cfg.horario_especial_min ?? 0);
-      return { duracionMin: sv.duracionMin, dias: d.dias, especiales: d.especiales, horarios: d.horarios };
+      // extraIds: zonas de regalo de una compra en línea, que van en la misma cita (solo suman tiempo; ver "agendar").
+      const extras = await extrasPorIds(cfg, (b as unknown as { extraIds?: unknown }).extraIds);
+      const durMin = sv.duracionMin + extras.reduce((a, e) => a + e.duracionMin, 0);
+      const d = await disponibilidad(cfg, durMin, "", cfg.anticipacion_nueva_horas, cfg.horario_especial_min ?? 0);
+      return { duracionMin: durMin, dias: d.dias, especiales: d.especiales, horarios: d.horarios };
     }
 
     case "agendar": {
@@ -638,6 +646,10 @@ async function accion(b: Record<string, string>) {
       // Compra en línea: el sitio firmó folio|celular|sucursal|vence después de confirmar el pago con Mercado Pago.
       const venta = await compraPagada(b, tel, cfg.slug);
       const folio = venta?.folio ?? null;
+      // Compra en línea: la zona de regalo va en la misma cita (suma su tiempo). Solo con una compra válida.
+      const extras = venta ? await extrasPorIds(cfg, (b as unknown as { extraIds?: unknown }).extraIds) : [];
+      const durMin = sv.duracionMin + extras.reduce((a, e) => a + e.duracionMin, 0);
+      const servicio = [sv.nombre, ...extras.map((e) => `${e.nombre} (regalo)`)].join(" + ");
 
       // Antiabuso: máx. 3 reservas por celular al día, y no duplicar si esa misma persona ya tiene cita próxima.
       // (se omiten en agenda_sucursales.modo_pruebas = true, mientras se prueba el sistema)
@@ -649,11 +661,11 @@ async function accion(b: Record<string, string>) {
         if (ya) { const [i] = rango(ya); falla(`Ya tienes una cita agendada el ${ymd(i)} a las ${hm(i)}. Si quieres cambiarla usa «Reagendar mi cita».`); }
       }
 
-      const disp = await disponibilidad(cfg, sv.duracionMin, "", cfg.anticipacion_nueva_horas, cfg.horario_especial_min ?? 0);
+      const disp = await disponibilidad(cfg, durMin, "", cfg.anticipacion_nueva_horas, cfg.horario_especial_min ?? 0);
       const normalOk = !!disp.dias[b.fecha]?.includes(b.hora);
       const especial = !normalOk && !!disp.especiales[b.fecha]?.includes(b.hora); // empieza antes del cierre pero termina después: requiere aprobación
       if (!normalOk && !especial) falla("Ese horario ya no está disponible. Elige otro.");
-      const ini = inst(b.fecha, toMin(b.hora)), fin = ini + sv.duracionMin * 60_000;
+      const ini = inst(b.fecha, toMin(b.hora)), fin = ini + durMin * 60_000;
       // Horario especial = la cita termina después del cierre (hasta horario_especial_min minutos)
       const motivoEsp = !especial ? "" : `la sucursal cierra a las ${h12(disp.horarios[b.fecha][1])} y esta cita termina a las ${h12(hm(fin))}`;
 
@@ -670,7 +682,7 @@ async function accion(b: Record<string, string>) {
                 `Compró: ${venta.zonas}`,
                 `Regalo: ${venta.regalo}`,
                 `Total pagado: ${[venta.total, venta.pago].filter(Boolean).join(" · ")}`,
-                `Primera sesión: ${sv.nombre} · CIRE ${cfg.nombre}`,
+                `Primera sesión: ${servicio} · ${durMin} min · CIRE ${cfg.nombre}`,
                 `💰 PAGADO EN LÍNEA: no pedir anticipo.`,
                 ...(especial ? [`⚠️ HORARIO ESPECIAL PENDIENTE DE APROBACIÓN: ${motivoEsp}. Confirmarlo con la clienta y quitar el ⚠️ del título.`] : []),
                 `📲 AGENDADA EN LÍNEA por la clienta.`,
@@ -691,15 +703,15 @@ async function accion(b: Record<string, string>) {
         await gcal(cfg.calendar_id, `/${encodeURIComponent(ev.id)}`, { method: "DELETE" }).catch(() => {});
         falla("Alguien más acaba de tomar ese horario. Elige otro.");
       }
-      const rsv = await (await sb("agenda_reservas", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ event_id: ev.id, slug: cfg.slug, telefono: tel, nombre, servicio: sv.nombre, inicio: new Date(ini).toISOString(), especial }) })).json();
-      if (venta) avisarVenta(cfg, venta, nombre, tel, sv.nombre, cuandoTxt(ini, fin), especial ? `⚠️ horario especial por aprobar: ${motivoEsp}` : "");
+      const rsv = await (await sb("agenda_reservas", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ event_id: ev.id, slug: cfg.slug, telefono: tel, nombre, servicio, inicio: new Date(ini).toISOString(), especial }) })).json();
+      if (venta) avisarVenta(cfg, venta, nombre, tel, servicio, cuandoTxt(ini, fin), especial ? `⚠️ horario especial por aprobar: ${motivoEsp}` : "");
       else avisar(cfg, PLANTILLAS.nueva, [cfg.nombre, nombre, tel, sv.nombre, cuandoTxt(ini, fin),
         especial ? `⚠️ HORARIO ESPECIAL por aprobar: ${motivoEsp}${valoracion ? "" : " · 🧊 Pendiente de anticipo"}` : valoracion ? "Valoración (sin anticipo)" : "🧊 Pendiente de anticipo"]);
-      confirmarClienta(cfg, tel, { nombre, servicio: sv.nombre, cuando: cuandoTxt(ini, fin),
+      confirmarClienta(cfg, tel, { nombre, servicio, cuando: cuandoTxt(ini, fin),
         estatus: folio
           ? `Tu primera sesión ya está pagada (compra ${folio}).${especial ? " Tu horario es especial: te confirmaremos por este medio si podemos habilitarlo." : ""}`
           : valoracion ? "Esta valoración no tiene costo." : especial ? "Tu horario es especial: te confirmaremos por este medio si podemos habilitarlo." : "Tu anticipo está pendiente: envíanos tu comprobante para asegurar tu lugar." }, !valoracion); // la valoración no lleva indicaciones en imagen
-      return { ok: true, especial, motivoEspecial: motivoEsp || null, fecha: b.fecha, hora: b.hora, horaFin: hm(fin), servicio: sv.nombre, reservaId: Array.isArray(rsv) ? rsv[0]?.id ?? null : null, anticipo: folio ? null : infoAnticipo(cfg, sv.nombre), pagado: !!folio, folio, reagendarHoras: cfg.anticipacion_horas };
+      return { ok: true, especial, motivoEspecial: motivoEsp || null, fecha: b.fecha, hora: b.hora, horaFin: hm(fin), servicio, reservaId: Array.isArray(rsv) ? rsv[0]?.id ?? null : null, anticipo: folio ? null : infoAnticipo(cfg, sv.nombre), pagado: !!folio, folio, reagendarHoras: cfg.anticipacion_horas };
     }
 
     case "espera": {

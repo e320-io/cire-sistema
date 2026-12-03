@@ -44,12 +44,17 @@ export default function AgendarNueva({ api, slug, sucursal, info, compra, onVolv
       const j = await api("servicios"); setGrupos(j.grupos); setAbierta(j.grupos.find((g) => esCombo(g))?.categoria || "zonas");
       // Compra en línea: si la zona comprada aparece en el catálogo, se busca de una vez. Se compara palabra por
       // palabra porque los nombres no siempre van en el mismo orden ("Bikini Sexy" en la tienda, "Sexy Bikini Mujer" aquí).
-      const palabras = norm((compra?.zonas || "").replace(/\([^)]*\)/g, "").split(",")[0]).split(/\s+/).filter(Boolean);
-      const item = palabras.length && j.grupos.filter((g) => !esCombo(g)).flatMap((g) => g.items).find((i) => palabras.every((w) => norm(i.nombre).split(/\s+/).includes(w)));
+      const zonasIndividuales = j.grupos.filter((g) => !esCombo(g)).flatMap((g) => g.items);
+      const buscar = (texto) => {
+        const palabras = norm(String(texto || "").replace(/\([^)]*\)/g, "").split(",")[0]).split(/\s+/).filter(Boolean);
+        return palabras.length ? zonasIndividuales.find((i) => palabras.every((w) => norm(i.nombre).split(/\s+/).includes(w))) : null;
+      };
+      const item = buscar(compra?.zonas);
+      const regaloItem = buscar(compra?.regalo); // la zona de regalo se hace en la misma cita
       try {
         if (item) {
           setQ(norm(item.nombre.replace(/\s*\(.*\)\s*$/, "")));
-          await cargarHorarios(item); // ya lo pagó: no tiene que elegirlo, va directo a día y hora
+          await cargarHorarios(item, regaloItem && regaloItem.id !== item.id ? [regaloItem] : []); // ya lo pagó: directo a día y hora
         }
       } finally {
         setPreparando(false); // si no se encontró (o falló), la clienta elige su servicio en la lista
@@ -63,20 +68,22 @@ export default function AgendarNueva({ api, slug, sucursal, info, compra, onVolv
     if (tel.replace(/\D/g, "").length < 10) return setErr("Escribe tu celular a 10 dígitos.");
     setErr(""); setPaso("servicio");
   };
-  const cargarHorarios = async (s) => {
-    const j = await api("disponibilidad_nueva", { servicioId: s.id });
+  const [extras, setExtras] = useState([]); // compra en línea: zona de regalo en la misma cita
+  const cargarHorarios = async (s, conExtras = []) => {
+    setExtras(conExtras);
+    const j = await api("disponibilidad_nueva", { servicioId: s.id, extraIds: conExtras.map((e) => e.id) });
     const fechas = Object.keys(j.dias);
     // Si no hay ningún espacio no es un error sin salida: la clienta ve la lista de espera en el paso de horarios.
     const especiales = j.especiales || {};
     const todas = [...new Set([...fechas, ...Object.keys(especiales)])].sort(); // un día con solo horarios especiales también se puede elegir
     setSv({ ...s, duracionMin: j.duracionMin }); setDias(j.dias); setEsp(especiales); setHorarios(j.horarios || {}); setDia(todas[0] || ""); setMes(todas[0] ? todas[0].slice(0, 7) : ""); setHora(""); setPaso("horarios");
   };
-  const elegir = (s) => correr(() => cargarHorarios(s));
+  const elegir = (s) => correr(() => cargarHorarios(s, compra ? extras : []));
   const reservar = () => correr(async () => {
     const deCompra = compra
       ? { folio: compra.folio, vence: compra.vence, firma: compra.firma, zonas: compra.zonas, regalo: compra.regalo, total: compra.total, pago: compra.pago }
       : {};
-    const j = await api("agendar", { nombre, telefono: tel, servicioId: sv.id, fecha: dia, hora, web, ...deCompra });
+    const j = await api("agendar", { nombre, telefono: tel, servicioId: sv.id, extraIds: extras.map((e) => e.id), fecha: dia, hora, web, ...deCompra });
     setListo(j);
     // La valoración no lleva anticipo, y una compra de la tienda en línea ya está pagada.
     if (j.anticipo && j.reservaId && !compra) { guardarPendiente({ slug, reservaId: j.reservaId, telefono: tel }); setPaso("asegura"); }
@@ -187,7 +194,7 @@ export default function AgendarNueva({ api, slug, sucursal, info, compra, onVolv
         <>
           {avisoCompra("Elige el día y la hora de tu primera sesión")}
           <div style={S.pildora}>
-            <span style={{ opacity: 0.85 }}>Tu servicio:</span> <b>{sv.nombre}</b> · {sv.duracionMin} min{compra ? " · pagado en línea" : pesos(sv.precio) ? ` · ${pesos(sv.precio)}` : ""}
+            <span style={{ opacity: 0.85 }}>Tu servicio:</span> <b>{sv.nombre}{extras.map((e) => ` + ${e.nombre} (regalo)`).join("")}</b> · {sv.duracionMin} min{compra ? " · pagado en línea" : pesos(sv.precio) ? ` · ${pesos(sv.precio)}` : ""}
           </div>
           {!hayDias && (
           <div style={S.tarjeta}>
