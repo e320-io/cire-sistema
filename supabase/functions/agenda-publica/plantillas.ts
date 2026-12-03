@@ -3,11 +3,18 @@
 
 export type Plantilla = { name: string; body: string; ejemplo: string[]; imagen?: boolean }; // imagen = lleva una imagen en el encabezado
 
-export const PLANTILLAS: Record<"nueva" | "comprobante" | "reagendada" | "espera", Plantilla> = {
+export const PLANTILLAS: Record<"nueva" | "comprobante" | "reagendada" | "espera" | "tienda", Plantilla> = {
   nueva: {
     name: "agenda_cita_nueva",
     body: "📅 Nueva cita agendada en línea en CIRE {{1}}.\n\nClienta: {{2}}\nCelular: {{3}}\nServicio: {{4}}\nCuándo: {{5}}\nEstatus: {{6}}\n\nYa quedó en el calendario de la sucursal.",
     ejemplo: ["Coapa", "María López", "5512345678", "Combo Sexy Básico Mujer (8 ses)", "Jueves 26 de noviembre · 13:00 – 13:45", "🧊 Pendiente de anticipo"],
+  },
+  // Cita de una compra en la tienda en línea (ciredepilacion.com/tienda). Hay que crearla y aprobarla en Meta; mientras no
+  // exista, agenda-publica manda "nueva" con el resumen de la venta en el Estatus (ver avisarVenta en index.ts).
+  tienda: {
+    name: "agenda_cita_tienda_en_linea",
+    body: "🛍️ Nueva cita agendada desde la tienda en línea de CIRE {{1}}.\n\nClienta: {{2}}\nCelular: {{3}}\nFolio de venta: {{4}}\nCompró: {{5}}\nRegalo: {{6}}\nTotal pagado: {{7}}\nPrimera sesión: {{8}}\nCuándo: {{9}}\n\nYa quedó en el calendario como 💰 pagada. No hay que pedirle anticipo.",
+    ejemplo: ["Metepec", "María López", "5512345678", "CIRE-7K2Q9X", "Bikini Sexy ($2,500)", "Axilas", "$2,500 · Tarjeta de crédito · 6 MSI", "Sexy Bikini Mujer (8 ses)", "Jueves 26 de noviembre · 13:00 – 13:15"],
   },
   comprobante: {
     name: "agenda_comprobante_anticipo",

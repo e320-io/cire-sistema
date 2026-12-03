@@ -17,6 +17,7 @@ const nombreZona = (c) => c.replace(/^l[aá]ser\s+\w+\s*-\s*/i, ""); // "Láser 
 // arranca en "Servicio" y manda folio + firma al reservar para que la cita quede pagada.
 export default function AgendarNueva({ api, slug, sucursal, info, compra, onVolver, setErr, setTitulo }) {
   const [paso, setPaso] = useState(compra ? "servicio" : "datos"); // datos | servicio | horarios | asegura | listo
+  const [preparando, setPreparando] = useState(!!compra); // compra: buscando su servicio, se muestra "Preparando tu agenda…"
   const [nombre, setNombre] = useState(compra?.nombre || "");
   const [tel, setTel] = useState(compra?.tel || "");
   const [web, setWeb] = useState(""); // honeypot: las personas no lo ven ni lo llenan
@@ -43,13 +44,17 @@ export default function AgendarNueva({ api, slug, sucursal, info, compra, onVolv
       const j = await api("servicios"); setGrupos(j.grupos); setAbierta(j.grupos.find((g) => esCombo(g))?.categoria || "zonas");
       // Compra en línea: si la zona comprada aparece en el catálogo, se busca de una vez. Se compara palabra por
       // palabra porque los nombres no siempre van en el mismo orden ("Bikini Sexy" en la tienda, "Sexy Bikini Mujer" aquí).
-      const palabras = norm((compra?.zonas || "").split(",")[0].replace(/\(.*\)/, "")).split(/\s+/).filter(Boolean);
+      const palabras = norm((compra?.zonas || "").replace(/\([^)]*\)/g, "").split(",")[0]).split(/\s+/).filter(Boolean);
       const item = palabras.length && j.grupos.filter((g) => !esCombo(g)).flatMap((g) => g.items).find((i) => palabras.every((w) => norm(i.nombre).split(/\s+/).includes(w)));
-      if (item) {
-        setQ(norm(item.nombre.replace(/\s*\(.*\)\s*$/, "")));
-        await cargarHorarios(item); // ya lo pagó: no tiene que elegirlo, va directo a día y hora
+      try {
+        if (item) {
+          setQ(norm(item.nombre.replace(/\s*\(.*\)\s*$/, "")));
+          await cargarHorarios(item); // ya lo pagó: no tiene que elegirlo, va directo a día y hora
+        }
+      } finally {
+        setPreparando(false); // si no se encontró (o falló), la clienta elige su servicio en la lista
       }
-    });
+    }).finally(() => setPreparando(false));
   }, [paso]); // eslint-disable-line
 
   const continuar = (ev) => {
@@ -68,10 +73,13 @@ export default function AgendarNueva({ api, slug, sucursal, info, compra, onVolv
   };
   const elegir = (s) => correr(() => cargarHorarios(s));
   const reservar = () => correr(async () => {
-    const deCompra = compra ? { folio: compra.folio, vence: compra.vence, firma: compra.firma, zonas: compra.zonas, regalo: compra.regalo } : {};
+    const deCompra = compra
+      ? { folio: compra.folio, vence: compra.vence, firma: compra.firma, zonas: compra.zonas, regalo: compra.regalo, total: compra.total, pago: compra.pago }
+      : {};
     const j = await api("agendar", { nombre, telefono: tel, servicioId: sv.id, fecha: dia, hora, web, ...deCompra });
     setListo(j);
-    if (j.anticipo && j.reservaId) { guardarPendiente({ slug, reservaId: j.reservaId, telefono: tel }); setPaso("asegura"); } // la valoración no lleva anticipo
+    // La valoración no lleva anticipo, y una compra de la tienda en línea ya está pagada.
+    if (j.anticipo && j.reservaId && !compra) { guardarPendiente({ slug, reservaId: j.reservaId, telefono: tel }); setPaso("asegura"); }
     else setPaso("listo");
   });
 
@@ -119,7 +127,7 @@ export default function AgendarNueva({ api, slug, sucursal, info, compra, onVolv
 
   return (
     <>
-      {paso !== "listo" && <Pasos n={paso === "datos" ? 1 : paso === "servicio" ? 2 : paso === "horarios" ? 3 : 4} etapas={sv?.id === "valoracion" || compra?.firma ? ETAPAS.slice(0, 3) : ETAPAS} />}
+      {paso !== "listo" && <Pasos n={paso === "datos" ? 1 : paso === "servicio" ? 2 : paso === "horarios" ? 3 : 4} etapas={sv?.id === "valoracion" || compra ? ETAPAS.slice(0, 3) : ETAPAS} />}
 
       {paso === "datos" && (
         <>
@@ -136,7 +144,14 @@ export default function AgendarNueva({ api, slug, sucursal, info, compra, onVolv
         </>
       )}
 
-      {paso === "servicio" && (
+      {paso === "servicio" && preparando && (
+        <>
+          {avisoCompra("Elige el día y la hora de tu primera sesión")}
+          <div style={{ ...S.tarjeta, textAlign: "center", color: C.suave, fontSize: 14 }}>Preparando tu agenda…</div>
+        </>
+      )}
+
+      {paso === "servicio" && !preparando && (
         <>
           {avisoCompra("Elige el servicio de tu primera sesión, el día y la hora")}
           <div style={S.tarjeta}>
@@ -231,8 +246,8 @@ export default function AgendarNueva({ api, slug, sucursal, info, compra, onVolv
           <div style={{ ...S.pildora, marginBottom: 10 }}>Tu cita en CIRE {sucursal} quedó reservada.</div>
           {listo.especial && <div style={{ ...S.pildora, background: C.rosa, marginBottom: 10 }}>⚠️ <b>Horario especial pendiente de aprobación.</b> Te confirmaremos por WhatsApp.</div>}
           <div style={{ fontSize: 13, color: C.suave, lineHeight: 1.5 }}>
-            {listo.pagado
-              ? <>Tu primera sesión ya está pagada (folio {listo.folio}). Te escribiremos por WhatsApp para confirmar tu cita.</>
+            {listo.pagado || compra
+              ? <>Tu primera sesión ya está pagada{compra?.folio ? ` (compra ${compra.folio})` : ""}: no tienes que dar anticipo. Te escribiremos por WhatsApp para confirmar tu cita.</>
               : <>Te escribiremos por WhatsApp para confirmar tu cita{listo.servicio === "Valoración" ? "" : " y coordinar tu anticipo"}.</>} Si necesitas cambiarla, entra de nuevo a este link y elige <b>Reagendar mi cita</b> (hasta {listo.reagendarHoras ?? 12} h antes).
           </div>
         </div>

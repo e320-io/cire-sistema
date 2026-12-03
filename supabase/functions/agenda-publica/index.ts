@@ -45,8 +45,10 @@ const falla = (m: string): never => { throw new Falla(m); };
 // El sitio firma `folio|celular|sucursal|vence` con HMAC-SHA256 y TIENDA_AGENDA_SECRET solo después de confirmar el pago
 // con Mercado Pago (cire-site: api/_lib/tienda.ts, firmarAgenda). Devuelve el folio si la firma es válida, null si la
 // reserva no viene de una compra, y falla si trae una firma que no cuadra (enlace alterado o vencido).
-async function compraPagada(b: Record<string, unknown>, tel: string, slug: string): Promise<string | null> {
+type Venta = { folio: string; zonas: string; regalo: string; total: string; pago: string };
+async function compraPagada(b: Record<string, unknown>, tel: string, slug: string): Promise<Venta | null> {
   const folio = String(b.folio ?? ""), firma = String(b.firma ?? ""), vence = Number(b.vence ?? 0);
+  const zonas = String(b.zonas ?? ""), regalo = String(b.regalo ?? ""), total = String(b.total ?? ""), pago = String(b.pago ?? "");
   if (!folio || !firma) return null;
   const secreto = env("TIENDA_AGENDA_SECRET");
   if (!secreto) { console.error("Falta TIENDA_AGENDA_SECRET: no se puede validar la compra", folio); return null; }
@@ -54,12 +56,26 @@ async function compraPagada(b: Record<string, unknown>, tel: string, slug: strin
   if (!/^CIRE-[A-Z0-9]{6}$/.test(folio) || !/^[0-9a-f]{64}$/.test(firma)) falla(`No pudimos validar tu compra. ${ayuda}`);
   if (!vence || vence * 1000 < Date.now()) falla(`El enlace de tu compra venció. ${ayuda}`);
   const clave = await crypto.subtle.importKey("raw", new TextEncoder().encode(secreto), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const bytes = new Uint8Array(await crypto.subtle.sign("HMAC", clave, new TextEncoder().encode(`${folio}|${tel}|${slug}|${vence}`)));
+  const bytes = new Uint8Array(await crypto.subtle.sign("HMAC", clave, new TextEncoder().encode(`${folio}|${tel}|${slug}|${vence}|${zonas}|${regalo}|${total}|${pago}`)));
   const esperada = Array.from(bytes, (x) => x.toString(16).padStart(2, "0")).join("");
   let dif = 0;
   for (let i = 0; i < 64; i++) dif |= esperada.charCodeAt(i) ^ firma.charCodeAt(i);
-  if (dif !== 0) falla(`No pudimos validar tu compra (¿cambiaste el celular o la sucursal?). ${ayuda}`);
-  return folio;
+  if (dif !== 0) falla(`No pudimos validar tu compra: el enlace no coincide con lo que pagaste. ${ayuda}`);
+  const corto = (t: string, n: number) => t.replace(/\s+/g, " ").trim().slice(0, n);
+  return { folio, zonas: corto(zonas, 200) || "—", regalo: corto(regalo, 60) || "Sin regalo", total: corto(total, 80) || "—", pago: corto(pago, 80) };
+}
+
+// Aviso al equipo de una cita de la tienda: plantilla propia y, si Meta todavía no la aprueba (falla el envío), la de
+// "nueva cita" con el resumen de la venta en el Estatus para que el aviso llegue igual.
+function avisarVenta(cfg: Cfg, v: Venta, nombre: string, tel: string, servicio: string, cuando: string, especialTxt: string) {
+  const tels = cfg.avisos_tel ?? [];
+  if (!tels.length || !env("WA_TOKEN") || !env("WA_PHONE_ID")) return;
+  const total = [v.total, v.pago].filter(Boolean).join(" · ");
+  const resumen = `🛍️ TIENDA EN LÍNEA · 💰 Pagado · Folio ${v.folio} · Compró: ${v.zonas} · Regalo: ${v.regalo} · Total: ${total}${especialTxt ? ` · ${especialTxt}` : ""}`;
+  enSegundoPlano(Promise.allSettled(tels.map(async (t) => {
+    const ok = await mandarPlantilla(t, PLANTILLAS.tienda, [cfg.nombre, nombre, tel, v.folio, v.zonas, v.regalo, total, servicio, cuando + (especialTxt ? ` (${especialTxt})` : "")]);
+    if (!ok) await mandarPlantilla(t, PLANTILLAS.nueva, [cfg.nombre, nombre, tel, servicio, cuando, resumen]);
+  })));
 }
 
 // ---------- Supabase (REST con service role) ----------
@@ -620,10 +636,8 @@ async function accion(b: Record<string, string>) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(b.fecha) || !/^\d{2}:\d{2}$/.test(b.hora)) falla("Horario inválido.");
       const sv = await servicioPorId(cfg, b.servicioId);
       // Compra en línea: el sitio firmó folio|celular|sucursal|vence después de confirmar el pago con Mercado Pago.
-      const folio = await compraPagada(b, tel, cfg.slug);
-      const compra = folio
-        ? `PAGADO EN LÍNEA · folio ${folio}${b.zonas ? ` · ${String(b.zonas).slice(0, 160)}` : ""}${b.regalo ? ` + ${String(b.regalo).slice(0, 60)} de regalo` : ""}`
-        : "";
+      const venta = await compraPagada(b, tel, cfg.slug);
+      const folio = venta?.folio ?? null;
 
       // Antiabuso: máx. 3 reservas por celular al día, y no duplicar si esa misma persona ya tiene cita próxima.
       // (se omiten en agenda_sucursales.modo_pruebas = true, mientras se prueba el sistema)
@@ -650,7 +664,18 @@ async function accion(b: Record<string, string>) {
           // Convención CIRE: 🧊 = todavía sin anticipo, 💰 = pagada en la tienda en línea (la valoración no lleva anticipo)
           // ⚠️ = horario especial por aprobar (quitarlo al confirmar con la clienta)
           summary: `${especial ? "⚠️" : ""}${folio ? "💰" : valoracion ? "" : "🧊"}${nombre} ${tel}`,
-          description: `${cfg.nombre} ${sv.nombre}${folio ? ` ${compra}` : `${sv.precio > 0 ? " " + pesos(sv.precio) : ""}${valoracion ? "" : " Pendiente Anticipo"}`}${especial ? `\n⚠️ HORARIO ESPECIAL PENDIENTE DE APROBACIÓN: ${motivoEsp}. Confirmarlo con la clienta y quitar el ⚠️ del título.` : ""}\n${folio ? "🛍️ COMPRA EN LA TIENDA EN LÍNEA · " : ""}📲 AGENDADA EN LÍNEA por la clienta.`,
+          description: venta
+            ? [
+                `🛍️ COMPRA EN TIENDA EN LÍNEA · Folio de venta ${venta.folio}`,
+                `Compró: ${venta.zonas}`,
+                `Regalo: ${venta.regalo}`,
+                `Total pagado: ${[venta.total, venta.pago].filter(Boolean).join(" · ")}`,
+                `Primera sesión: ${sv.nombre} · CIRE ${cfg.nombre}`,
+                `💰 PAGADO EN LÍNEA: no pedir anticipo.`,
+                ...(especial ? [`⚠️ HORARIO ESPECIAL PENDIENTE DE APROBACIÓN: ${motivoEsp}. Confirmarlo con la clienta y quitar el ⚠️ del título.`] : []),
+                `📲 AGENDADA EN LÍNEA por la clienta.`,
+              ].join("\n")
+            : `${cfg.nombre} ${sv.nombre}${sv.precio > 0 ? " " + pesos(sv.precio) : ""}${valoracion ? "" : " Pendiente Anticipo"}${especial ? `\n⚠️ HORARIO ESPECIAL PENDIENTE DE APROBACIÓN: ${motivoEsp}. Confirmarlo con la clienta y quitar el ⚠️ del título.` : ""}\n📲 AGENDADA EN LÍNEA por la clienta.`,
           start: { dateTime: iso(ini), timeZone: TZ }, end: { dateTime: iso(fin), timeZone: TZ },
           colorId: TIPOS[sv.tipo]?.colorId ?? "11",
           reminders: { useDefault: false, overrides: [{ method: "popup", minutes: 30 }] },
@@ -667,10 +692,9 @@ async function accion(b: Record<string, string>) {
         falla("Alguien más acaba de tomar ese horario. Elige otro.");
       }
       const rsv = await (await sb("agenda_reservas", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ event_id: ev.id, slug: cfg.slug, telefono: tel, nombre, servicio: sv.nombre, inicio: new Date(ini).toISOString(), especial }) })).json();
-      avisar(cfg, PLANTILLAS.nueva, [cfg.nombre, nombre, tel, sv.nombre, cuandoTxt(ini, fin),
-        folio
-          ? `💰 Pagado en línea (folio ${folio})${especial ? ` · ⚠️ HORARIO ESPECIAL por aprobar: ${motivoEsp}` : ""}`
-          : (especial ? `⚠️ HORARIO ESPECIAL por aprobar: ${motivoEsp}${valoracion ? "" : " · 🧊 Pendiente de anticipo"}` : valoracion ? "Valoración (sin anticipo)" : "🧊 Pendiente de anticipo")]);
+      if (venta) avisarVenta(cfg, venta, nombre, tel, sv.nombre, cuandoTxt(ini, fin), especial ? `⚠️ horario especial por aprobar: ${motivoEsp}` : "");
+      else avisar(cfg, PLANTILLAS.nueva, [cfg.nombre, nombre, tel, sv.nombre, cuandoTxt(ini, fin),
+        especial ? `⚠️ HORARIO ESPECIAL por aprobar: ${motivoEsp}${valoracion ? "" : " · 🧊 Pendiente de anticipo"}` : valoracion ? "Valoración (sin anticipo)" : "🧊 Pendiente de anticipo"]);
       confirmarClienta(cfg, tel, { nombre, servicio: sv.nombre, cuando: cuandoTxt(ini, fin),
         estatus: folio
           ? `Tu primera sesión ya está pagada (compra ${folio}).${especial ? " Tu horario es especial: te confirmaremos por este medio si podemos habilitarlo." : ""}`

@@ -14,13 +14,16 @@ import { RetomarApartado, leerPendiente } from "./AseguraLugar.jsx";
 const tokenUrl = () => ((location.search.match(/[?&]t=([0-9a-fA-F-]{36})/) || [])[1] || "").toLowerCase();
 const slugUrl = () => (location.pathname.match(/^\/agendar\/([^/]+)/) || [])[1] || "";
 
-// Compra en la tienda en línea (ciredepilacion.com/tienda): llega con ?nombre=&tel=&zonas=&folio=&vence=&firma=
+// Compra en la tienda en línea (ciredepilacion.com/tienda): llega con ?nombre=&tel=&zonas=&regalo=&total=&pago=&folio=&vence=&firma=
 // para que la clienta solo elija servicio, día y hora. La firma la valida agenda-publica.
 const leerCompra = () => {
   const q = new URLSearchParams(location.search);
   const nombre = q.get("nombre") || "", tel = (q.get("tel") || "").replace(/\D/g, "");
   if (!nombre || tel.length !== 10) return null;
-  return { nombre, tel, zonas: q.get("zonas") || "", regalo: q.get("regalo") || "", folio: q.get("folio") || "", vence: q.get("vence") || "", firma: q.get("firma") || "" };
+  return {
+    nombre, tel, zonas: q.get("zonas") || "", regalo: q.get("regalo") || "", total: q.get("total") || "", pago: q.get("pago") || "",
+    folio: q.get("folio") || "", vence: q.get("vence") || "", firma: q.get("firma") || "",
+  };
 };
 
 export default function AgendarPublico() {

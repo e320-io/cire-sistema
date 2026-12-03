@@ -106,10 +106,12 @@ Textos exactos en `plantillas.ts`. Para activarla hace falta, en este orden:
 4. Migración `057_confirmacion_clienta.sql` y activar por sucursal: `update agenda_sucursales set confirmar_clienta = true where slug = '…'` (conviene probar primero con una).
 En `/agendar-equipo` hay una casilla para no enviarla en una cita concreta.
 ## Compra en la tienda en línea (ciredepilacion.com/tienda)
-Después de pagar en la tienda, la clienta entra a `/agendar/<slug>?nombre=&tel=&zonas=&regalo=&folio=&vence=&firma=`.
-- Con `nombre` y `tel` la agenda abre directo en "Agendar mi cita", con los datos llenos y en el paso **Servicio**. Si la zona comprada está en el catálogo, ya viene buscada.
-- `agendar` recibe además `folio`, `vence` y `firma`. La firma es un HMAC-SHA256 de `folio|celular|slug|vence` con el secreto **`TIENDA_AGENDA_SECRET`**, que el sitio genera solo después de confirmar el pago con Mercado Pago.
-  - **Firma válida:** la cita se crea como **💰 pagada**, con `PAGADO EN LÍNEA · folio …` en la descripción y la propiedad privada `folio` en el evento. No pide anticipo, y el aviso de WhatsApp al equipo dice "💰 Pagado en línea (folio …)".
-  - **Firma inválida o vencida** (por ejemplo, si cambiaron el celular): se rechaza y se le pide escribir por WhatsApp con su folio.
-  - **Sin firma:** reserva normal (🧊, con anticipo).
+Después de pagar, la clienta entra a `/agendar/<slug>?nombre=&tel=&zonas=&regalo=&total=&pago=&folio=&vence=&firma=`.
+- **Sin pasos de más:** con `nombre` y `tel` la agenda abre directo en "Agendar mi primera cita", busca sola el servicio que pagó (compara palabra por palabra: "Bikini Sexy" = "Sexy Bikini Mujer") y pasa directo a **día y hora**. Mientras busca muestra "Preparando tu agenda…". Si no lo encuentra en el catálogo, la deja elegir de la lista.
+- **Sin anticipo:** una compra nunca muestra "Asegura tu lugar". Al reservar va a la confirmación: "Tu primera sesión ya está pagada".
+- **Firma:** HMAC-SHA256 de `folio|celular|slug|vence|zonas|regalo|total|pago` con **`TIENDA_AGENDA_SECRET`**. El sitio la genera solo después de confirmar el pago con Mercado Pago. Así nadie puede cambiar en el enlace lo que compró, el regalo ni el total.
+  - **Firma válida:** evento **💰** con el resumen de la venta en la descripción (folio, lo que compró con precio, regalo, total y forma de pago, primera sesión, "no pedir anticipo") y la propiedad privada `folio`. Al equipo le llega el aviso de venta (abajo) y a la clienta "Tu primera sesión ya está pagada".
+  - **Firma inválida o vencida:** se rechaza y se le pide escribir por WhatsApp con su folio.
+  - **Sin firma:** el servidor la trata como reserva normal (🧊).
+- **Aviso al equipo** (los mismos `avisos_tel` de la sucursal): plantilla nueva **`agenda_cita_tienda_en_linea`** (Utility, es_MX), con el texto y el ejemplo en `plantillas.ts`: "🛍️ Nueva cita agendada desde la tienda en línea de CIRE {{1}}…" con clienta, celular, folio de venta, qué compró, regalo, total pagado, primera sesión y cuándo. **Hay que crearla y aprobarla en Meta.** Mientras no exista, se manda `agenda_cita_nueva` con todo el resumen de la venta en el Estatus, así que el aviso llega igual.
 - Puesta en marcha: `supabase secrets set TIENDA_AGENDA_SECRET="<el mismo valor que en Vercel de cire-site>"` y `supabase functions deploy agenda-publica`.
