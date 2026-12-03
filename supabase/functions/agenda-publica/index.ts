@@ -67,8 +67,11 @@ async function compraPagada(b: Record<string, unknown>, tel: string, slug: strin
 
 // Aviso al equipo de una cita de la tienda: plantilla propia y, si Meta todavía no la aprueba (falla el envío), la de
 // "nueva cita" con el resumen de la venta en el Estatus para que el aviso llegue igual.
+// TIENDA_AVISOS_TEL (secreto, opcional): números que reciben TODAS las ventas en línea, de cualquier sucursal, además de
+// los avisos_tel de la sucursal. Separados por coma, con el mismo formato (521XXXXXXXXXX).
 function avisarVenta(cfg: Cfg, v: Venta, nombre: string, tel: string, servicio: string, cuando: string, especialTxt: string) {
-  const tels = cfg.avisos_tel ?? [];
+  const extra = env("TIENDA_AVISOS_TEL").split(",").map((t) => t.replace(/\D/g, "")).filter((t) => t.length >= 10);
+  const tels = [...new Set([...(cfg.avisos_tel ?? []), ...extra])];
   if (!tels.length || !env("WA_TOKEN") || !env("WA_PHONE_ID")) return;
   const total = [v.total, v.pago].filter(Boolean).join(" · ");
   const resumen = `🛍️ TIENDA EN LÍNEA · 💰 Pagado · Folio ${v.folio} · Compró: ${v.zonas} · Regalo: ${v.regalo} · Total: ${total}${especialTxt ? ` · ${especialTxt}` : ""}`;
