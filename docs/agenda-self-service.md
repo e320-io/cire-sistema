@@ -105,3 +105,11 @@ Textos exactos en `plantillas.ts`. Para activarla hace falta, en este orden:
 3. Las 2 infografías son capturas de los desplegables "Indicaciones a considerar" y "Cómo debes asistir a tu sesión" de /agendar, guardadas en `public/infografias/` (se sirven en `agenda.ciredepilacion.com/infografias/…png`, deben estar desplegadas en Vercel). Si cambias esos textos en `CierreCita.jsx`, vuelve a capturarlas. Los secretos opcionales `INFOGRAFIA_INDICACIONES_URL` / `INFOGRAFIA_DIA_SESION_URL` las reemplazan.
 4. Migración `057_confirmacion_clienta.sql` y activar por sucursal: `update agenda_sucursales set confirmar_clienta = true where slug = '…'` (conviene probar primero con una).
 En `/agendar-equipo` hay una casilla para no enviarla en una cita concreta.
+## Compra en la tienda en línea (ciredepilacion.com/tienda)
+Después de pagar en la tienda, la clienta entra a `/agendar/<slug>?nombre=&tel=&zonas=&regalo=&folio=&vence=&firma=`.
+- Con `nombre` y `tel` la agenda abre directo en "Agendar mi cita", con los datos llenos y en el paso **Servicio**. Si la zona comprada está en el catálogo, ya viene buscada.
+- `agendar` recibe además `folio`, `vence` y `firma`. La firma es un HMAC-SHA256 de `folio|celular|slug|vence` con el secreto **`TIENDA_AGENDA_SECRET`**, que el sitio genera solo después de confirmar el pago con Mercado Pago.
+  - **Firma válida:** la cita se crea como **💰 pagada**, con `PAGADO EN LÍNEA · folio …` en la descripción y la propiedad privada `folio` en el evento. No pide anticipo, y el aviso de WhatsApp al equipo dice "💰 Pagado en línea (folio …)".
+  - **Firma inválida o vencida** (por ejemplo, si cambiaron el celular): se rechaza y se le pide escribir por WhatsApp con su folio.
+  - **Sin firma:** reserva normal (🧊, con anticipo).
+- Puesta en marcha: `supabase secrets set TIENDA_AGENDA_SECRET="<el mismo valor que en Vercel de cire-site>"` y `supabase functions deploy agenda-publica`.

@@ -14,12 +14,23 @@ import { RetomarApartado, leerPendiente } from "./AseguraLugar.jsx";
 const tokenUrl = () => ((location.search.match(/[?&]t=([0-9a-fA-F-]{36})/) || [])[1] || "").toLowerCase();
 const slugUrl = () => (location.pathname.match(/^\/agendar\/([^/]+)/) || [])[1] || "";
 
+// Compra en la tienda en línea (ciredepilacion.com/tienda): llega con ?nombre=&tel=&zonas=&folio=&vence=&firma=
+// para que la clienta solo elija servicio, día y hora. La firma la valida agenda-publica.
+const leerCompra = () => {
+  const q = new URLSearchParams(location.search);
+  const nombre = q.get("nombre") || "", tel = (q.get("tel") || "").replace(/\D/g, "");
+  if (!nombre || tel.length !== 10) return null;
+  return { nombre, tel, zonas: q.get("zonas") || "", regalo: q.get("regalo") || "", folio: q.get("folio") || "", vence: q.get("vence") || "", firma: q.get("firma") || "" };
+};
+
 export default function AgendarPublico() {
   const [slug, setSlug] = useState(slugUrl());
   const [info, setInfo] = useState(null); // { nombre, direccion, mapsUrl, estacionamiento }
   const sucursal = info?.nombre || "";
   const [lista, setLista] = useState(null);
-  const [modo, setModo] = useState("inicio"); // inicio | nueva | reagendar | asegurar | siguiente
+  const [compra] = useState(leerCompra);
+  // Compra en la tienda: abre directo en "Agendar mi primera cita".
+  const [modo, setModo] = useState(() => (compra && slugUrl() ? "nueva" : "inicio")); // inicio | nueva | reagendar | asegurar | siguiente
   const [titulo2, setTitulo2] = useState("");
   const pendiente = slug ? leerPendiente(slug) : null; // anticipo sin comprobante (se guardó en este dispositivo)
   const [err, setErr] = useState("");
@@ -112,7 +123,7 @@ export default function AgendarPublico() {
           </>
         )}
 
-        {!sinSlug && sucursal && modo === "nueva" && <AgendarNueva key={slug} api={api} slug={slug} sucursal={sucursal} info={info} onVolver={() => { volver(); setTitulo2(""); }} setErr={setErr} setTitulo={setTitulo2} />}
+        {!sinSlug && sucursal && modo === "nueva" && <AgendarNueva key={slug} api={api} slug={slug} sucursal={sucursal} info={info} compra={compra} onVolver={() => { volver(); setTitulo2(""); }} setErr={setErr} setTitulo={setTitulo2} />}
         {!sinSlug && sucursal && modo === "asegurar" && pendiente && <RetomarApartado api={api} sucursal={sucursal} info={info} pendiente={pendiente} setErr={setErr} onSalir={volver} />}
         {!sinSlug && sucursal && modo === "siguiente" && <AgendarSiguienteClienta key={slug} token={tokenUrl() || undefined} slug={slug} onVolver={volver} setErr={setErr} />}
         {!sinSlug && sucursal && modo === "reagendar" && <Reagendar key={slug} api={api} sucursal={sucursal} info={info} onVolver={volver} setErr={setErr} />}

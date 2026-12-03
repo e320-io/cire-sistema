@@ -13,10 +13,12 @@ const esCombo = (g) => /^combo/i.test(g.categoria);
 const esZona = (g) => /^l[aá]ser/i.test(g.categoria);
 const nombreZona = (c) => c.replace(/^l[aá]ser\s+\w+\s*-\s*/i, ""); // "Láser Mujer - Rostro" -> "Rostro"
 
-export default function AgendarNueva({ api, slug, sucursal, info, onVolver, setErr, setTitulo }) {
-  const [paso, setPaso] = useState("datos"); // datos | servicio | horarios | asegura | listo
-  const [nombre, setNombre] = useState("");
-  const [tel, setTel] = useState("");
+// `compra`: datos de una compra en la tienda en línea (ver leerCompra en AgendarPublico). Llena nombre y celular,
+// arranca en "Servicio" y manda folio + firma al reservar para que la cita quede pagada.
+export default function AgendarNueva({ api, slug, sucursal, info, compra, onVolver, setErr, setTitulo }) {
+  const [paso, setPaso] = useState(compra ? "servicio" : "datos"); // datos | servicio | horarios | asegura | listo
+  const [nombre, setNombre] = useState(compra?.nombre || "");
+  const [tel, setTel] = useState(compra?.tel || "");
   const [web, setWeb] = useState(""); // honeypot: las personas no lo ven ni lo llenan
   const [grupos, setGrupos] = useState(null);
   const [q, setQ] = useState("");
@@ -37,7 +39,12 @@ export default function AgendarNueva({ api, slug, sucursal, info, onVolver, setE
 
   useEffect(() => {
     if (paso !== "servicio" || grupos) return;
-    correr(async () => { const j = await api("servicios"); setGrupos(j.grupos); setAbierta(j.grupos.find((g) => esCombo(g))?.categoria || "zonas"); });
+    correr(async () => {
+      const j = await api("servicios"); setGrupos(j.grupos); setAbierta(j.grupos.find((g) => esCombo(g))?.categoria || "zonas");
+      // Compra en línea: si la zona comprada aparece en el catálogo, se busca de una vez.
+      const zona = norm((compra?.zonas || "").split(",")[0].replace(/\(.*\)/, "")).trim();
+      if (zona && j.grupos.some((g) => g.items.some((i) => norm(i.nombre).includes(zona)))) setQ(zona);
+    });
   }, [paso]); // eslint-disable-line
 
   const continuar = (ev) => {
@@ -55,7 +62,8 @@ export default function AgendarNueva({ api, slug, sucursal, info, onVolver, setE
     setSv({ ...s, duracionMin: j.duracionMin }); setDias(j.dias); setEsp(especiales); setHorarios(j.horarios || {}); setDia(todas[0] || ""); setMes(todas[0] ? todas[0].slice(0, 7) : ""); setHora(""); setPaso("horarios");
   });
   const reservar = () => correr(async () => {
-    const j = await api("agendar", { nombre, telefono: tel, servicioId: sv.id, fecha: dia, hora, web });
+    const deCompra = compra ? { folio: compra.folio, vence: compra.vence, firma: compra.firma, zonas: compra.zonas, regalo: compra.regalo } : {};
+    const j = await api("agendar", { nombre, telefono: tel, servicioId: sv.id, fecha: dia, hora, web, ...deCompra });
     setListo(j);
     if (j.anticipo && j.reservaId) { guardarPendiente({ slug, reservaId: j.reservaId, telefono: tel }); setPaso("asegura"); } // la valoración no lleva anticipo
     else setPaso("listo");
@@ -97,7 +105,7 @@ export default function AgendarNueva({ api, slug, sucursal, info, onVolver, setE
 
   return (
     <>
-      {paso !== "listo" && <Pasos n={paso === "datos" ? 1 : paso === "servicio" ? 2 : paso === "horarios" ? 3 : 4} etapas={sv?.id === "valoracion" ? ETAPAS.slice(0, 3) : ETAPAS} />}
+      {paso !== "listo" && <Pasos n={paso === "datos" ? 1 : paso === "servicio" ? 2 : paso === "horarios" ? 3 : 4} etapas={sv?.id === "valoracion" || compra?.firma ? ETAPAS.slice(0, 3) : ETAPAS} />}
 
       {paso === "datos" && (
         <>
@@ -116,6 +124,12 @@ export default function AgendarNueva({ api, slug, sucursal, info, onVolver, setE
 
       {paso === "servicio" && (
         <>
+          {compra && (
+            <div style={{ ...S.pildora, marginBottom: 12 }}>
+              🛍️ <b>¡Gracias por tu compra{compra.nombre ? `, ${compra.nombre.split(" ")[0]}` : ""}!</b> Ya pagaste {compra.zonas}
+              {compra.regalo ? ` + ${compra.regalo} de regalo` : ""}{compra.folio ? ` (folio ${compra.folio})` : ""}. Elige el servicio de tu primera sesión, el día y la hora{compra.firma ? ": no tienes que pagar anticipo" : ""}.
+            </div>
+          )}
           <div style={S.tarjeta}>
             <div style={{ fontWeight: 800, fontSize: 20, color: C.verde, marginBottom: 4 }}>Elige tu servicio</div>
             <div style={{ fontSize: 13, color: C.suave, marginBottom: 12 }}>Agendas tu 1ª sesión. La duración es la de cada sesión.</div>
@@ -207,7 +221,9 @@ export default function AgendarNueva({ api, slug, sucursal, info, onVolver, setE
           <div style={{ ...S.pildora, marginBottom: 10 }}>Tu cita en CIRE {sucursal} quedó reservada.</div>
           {listo.especial && <div style={{ ...S.pildora, background: C.rosa, marginBottom: 10 }}>⚠️ <b>Horario especial pendiente de aprobación.</b> Te confirmaremos por WhatsApp.</div>}
           <div style={{ fontSize: 13, color: C.suave, lineHeight: 1.5 }}>
-            Te escribiremos por WhatsApp para confirmar tu cita{listo.servicio === "Valoración" ? "" : " y coordinar tu anticipo"}. Si necesitas cambiarla, entra de nuevo a este link y elige <b>Reagendar mi cita</b> (hasta {listo.reagendarHoras ?? 12} h antes).
+            {listo.pagado
+              ? <>Tu primera sesión ya está pagada (folio {listo.folio}). Te escribiremos por WhatsApp para confirmar tu cita.</>
+              : <>Te escribiremos por WhatsApp para confirmar tu cita{listo.servicio === "Valoración" ? "" : " y coordinar tu anticipo"}.</>} Si necesitas cambiarla, entra de nuevo a este link y elige <b>Reagendar mi cita</b> (hasta {listo.reagendarHoras ?? 12} h antes).
           </div>
         </div>
         <CierreCita info={info || { nombre: sucursal }} fecha={listo.fecha} hora={listo.hora} horaFin={listo.horaFin} servicio={listo.servicio} especial={listo.especial} />
