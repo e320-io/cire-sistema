@@ -46,6 +46,22 @@ async function cargarHistoricas(sucNames) {
 // Mismo criterio que cire_norm() de la base (sin acentos ni signos, minúsculas, espacios simples): sirve para saber si una antigua ya está en el calendario
 const MAP_ACENTOS = { á: "a", é: "e", í: "i", ó: "o", ú: "u", ü: "u", ñ: "n" };
 const nombreNorm = (t) => String(t || "").replace(/[áéíóúüñÁÉÍÓÚÜÑ]/g, (ch) => MAP_ACENTOS[ch.toLowerCase()]).toLowerCase().replace(/[^a-z ]/g, " ").replace(/\s+/g, " ").trim();
+const lev = (a, b) => { const p = Array.from({ length: b.length + 1 }, (_, j) => j); for (let i = 1; i <= a.length; i++) { let prev = p[0]; p[0] = i; for (let j = 1; j <= b.length; j++) { const t = p[j]; p[j] = Math.min(p[j] + 1, p[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = t; } } return p[b.length]; };
+// Dos nombres "se parecen" si comparten una palabra de 4+ letras (con 1-2 letras de error): sirve para juntar a la misma clienta capturada con faltas de ortografía
+const palabras = (n) => nombreNorm(n).split(" ").filter((w) => w.length >= 4);
+const seParecen = (a, b) => palabras(a).some((x) => palabras(b).some((y) => lev(x, y) <= (Math.min(x.length, y.length) >= 6 ? 2 : 1)));
+// Entre las antiguas: mismo celular + nombre parecido = misma persona (se queda la que ya tiene punto en el mapa o correo). Compartir celular con un nombre distinto (familia) no se junta.
+function sinRepetidas(rows) {
+  const orden = [...rows].sort((a, b) => (a.lat == null) - (b.lat == null) || (!a.email) - (!b.email));
+  const porCel = new Map(), out = [];
+  for (const h of orden) {
+    const k = h.sucursal_nombre + "|" + h.tel10;
+    if (h.tel10 && (porCel.get(k) || []).some((x) => seParecen(x.nombre, h.nombre))) continue;
+    if (h.tel10) porCel.set(k, [...(porCel.get(k) || []), h]);
+    out.push(h);
+  }
+  return out;
+}
 const comoFila = (h) => ({ ...h, historica: true, clienta_id: h.id, telefono: h.tel10 || h.telefono || null, nombre: h.nombre, nivel: null, n_paquetes: 0, n_paquetes_activos: 0,
   sesiones_total: 0, sesiones_usadas: 0, paquetes: [], ingreso_total: 0, n_ventas: 0, proxima_cita: null, ultima_cita: null, tiene_tarjeta: false });
 
@@ -89,9 +105,12 @@ export default function ClientasTab({ sucNames = SUCURSALES_NAMES, usuario = nul
     // una antigua se omite si ya está en el calendario: misma ficha, mismo celular o mismo nombre completo en la misma sucursal
     const fichas = new Set((cal || []).map((c) => c.clienta_id).filter(Boolean));
     const cels = new Set((cal || []).filter((c) => c.telefono).map((c) => c.sucursal_nombre + "|" + c.telefono));
+    const calLista = (cal || []).map((c) => ({ s: c.sucursal_nombre, n: nombreNorm(c.nombre) }));
     const calNombres = new Set((cal || []).map((c) => c.sucursal_nombre + "|" + nombreNorm(c.nombre)));
-    const antiguas = necesarias.flatMap((s) => hist[s] || []).filter((h) => !fichas.has(h.id) && !(h.tel10 && cels.has(h.sucursal_nombre + "|" + h.tel10))
-      && !(h.nfull && h.nfull.includes(" ") && calNombres.has(h.sucursal_nombre + "|" + h.nfull))).map(comoFila);
+    const antiguas = sinRepetidas(necesarias.flatMap((s) => hist[s] || []).filter((h) => !fichas.has(h.id) && !(h.tel10 && cels.has(h.sucursal_nombre + "|" + h.tel10))
+      && !(h.nfull && h.nfull.includes(" ") && calNombres.has(h.sucursal_nombre + "|" + h.nfull))
+      // sin celular: si su nombre (3+ palabras) es el comienzo del nombre de una clienta del calendario, o al revés, es la misma persona con el apellido incompleto
+      && !(!h.tel10 && h.nfull && h.nfull.split(" ").length >= 3 && calLista.some((c) => c.s === h.sucursal_nombre && (c.n.startsWith(h.nfull + " ") || h.nfull.startsWith(c.n + " ") && c.n.split(" ").length >= 3))))).map(comoFila);
     return [...delCal, ...antiguas];
   }, [cal, hist, todas, suc]);
   const cargandoAntiguas = todas && necesarias.some((s) => !(s in hist)) && !error;
