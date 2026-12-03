@@ -145,6 +145,8 @@ function Ficha({ c, onClose, T, light, S }) {
           <button onClick={onClose} style={{ ...S.chip(false), fontSize: 16, padding: "2px 10px" }}>✕</button>
         </div>
         <div style={{ marginTop: 10 }}><Badge k={estadoDe(c)} /></div>
+        {c.ficha_via === "nombre" && <div style={{ marginTop: 8, fontSize: 12, color: "#f59e0b" }}>⚠ Su ficha del sistema se empató por <b>nombre</b> (no por celular): verifica que sea la misma persona.</div>}
+        {c.ficha_via === "otra_sucursal" && <div style={{ marginTop: 8, fontSize: 12, color: T.sub }}>Su ficha del sistema está en <b>{c.ficha_sucursal}</b> (mismo celular). La ficha no se mueve de sucursal.</div>}
         {tel && (
           <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
             <a href={`https://wa.me/52${tel}`} target="_blank" rel="noreferrer" style={{ ...S.chip(true), textDecoration: "none", background: "#10b981", borderColor: "#10b981" }}>💬 WhatsApp</a>

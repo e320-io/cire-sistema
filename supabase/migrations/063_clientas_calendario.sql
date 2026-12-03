@@ -16,11 +16,22 @@ create or replace function cire_norm(t text) returns text language sql immutable
 $$;
 create or replace function cire_menciona(paquete text, concepto text) returns boolean language sql immutable as $$
   select exists (
-    select 1 from unnest(regexp_split_to_array(cire_norm(paquete), ' +')) w
+    select 1 from unnest(regexp_split_to_array(public.cire_norm(paquete), ' +')) w
     where length(w) >= 5
       and w <> all (array['combo', 'paquete', 'sesiones', 'sesion', 'laser', 'promo', 'depilacion', 'mantenimiento', 'completo', 'completa', 'completas', 'cambia', 'regalo'])
-      and position(w in cire_norm(concepto)) > 0)
+      and position(w in public.cire_norm(concepto)) > 0)
 $$;
+
+-- Nombre normalizado de dos palabras (sin acentos, emojis ni letras sueltas como la "a" de "a Brenda"): sirve para empatar una clienta del
+-- calendario con su ficha por NOMBRE cuando no hay celular o no coincide.
+-- (usa public.cire_norm con esquema: un índice sobre esta función se evalúa con una ruta de búsqueda restringida)
+create or replace function cire_nom2(t text) returns text language sql immutable as $$
+  select coalesce((select string_agg(w, ' ' order by o) from (
+           select w, o from unnest(regexp_split_to_array(public.cire_norm(t), ' +')) with ordinality u(w, o) where length(w) > 1 order by o limit 2) q), '')
+$$;
+create index if not exists clientas_nom2_idx on clientas (sucursal_nombre, (cire_nom2(nombre)));
+create index if not exists clientas_tel10_global_idx on clientas ((right(regexp_replace(coalesce(telefono, ''), '\D', '', 'g'), 10)));
+analyze clientas;
 
 create or replace view clientas_calendario as
 select
@@ -46,14 +57,30 @@ select
   coalesce(zt.ingreso, 0) as ingreso_zettle,
   coalesce(zt.n_recibos, 0) as n_recibos_zettle,
   zt.ultima as ultima_compra,
-  coalesce(pos.ingreso, 0) as ingreso_pos
+  coalesce(pos.ingreso, 0) as ingreso_pos,
+  -- cómo se empató la ficha: 'celular' (misma sucursal), 'otra_sucursal' (mismo celular, ficha de otra sucursal) o 'nombre' (nombre completo único; conviene verificar)
+  c.via as ficha_via, c.ficha_sucursal as ficha_sucursal
 from tarj_clientas t
 left join lateral (
-  select id, colonia, alcaldia, cp, lat, lng, geo_precision, direccion, como_nos_conocio, fecha_ingreso
-  from clientas c
-  where t.tel is not null and c.sucursal_nombre = t.sucursal
-    and right(regexp_replace(coalesce(c.telefono, ''), '\D', '', 'g'), 10) = t.tel
-  order by (c.lat is not null) desc, c.created_at limit 1
+  -- Ficha de la clienta en `clientas`: (1) mismo celular en la misma sucursal; (2) mismo celular en OTRA sucursal (si hay varias, la de la sucursal
+  -- con su última cita; la ficha NO se mueve de sucursal porque sus paquetes, tickets y citas llevan esa sucursal); (3) mismo nombre completo
+  -- en la misma sucursal, solo si es único (evita confundir homónimas).
+  select * from (
+    select c.id, c.colonia, c.alcaldia, c.cp, c.lat, c.lng, c.geo_precision, c.direccion, c.como_nos_conocio, c.fecha_ingreso, c.created_at,
+           c.sucursal_nombre as ficha_sucursal, (c.lat is not null) as tiene_geo,
+           case when c.sucursal_nombre = t.sucursal then 1 else 2 end as rango,
+           case when c.sucursal_nombre = t.sucursal then 'celular' else 'otra_sucursal' end as via,
+           (select max(ci.fecha) from citas ci where ci.clienta_id = c.id) as ultima_cita_ficha
+    from clientas c
+    where t.tel is not null and right(regexp_replace(coalesce(c.telefono, ''), '\D', '', 'g'), 10) = t.tel
+    union all
+    select c.id, c.colonia, c.alcaldia, c.cp, c.lat, c.lng, c.geo_precision, c.direccion, c.como_nos_conocio, c.fecha_ingreso, c.created_at,
+           c.sucursal_nombre, (c.lat is not null), 3, 'nombre', (select max(ci.fecha) from citas ci where ci.clienta_id = c.id)
+    from clientas c
+    where c.sucursal_nombre = t.sucursal and cire_nom2(c.nombre) = cire_nom2(t.nombre) and cire_nom2(t.nombre) like '% %'
+      and (select count(*) from clientas c3 where c3.sucursal_nombre = t.sucursal and cire_nom2(c3.nombre) = cire_nom2(t.nombre)) = 1
+  ) x
+  order by x.rango, x.ultima_cita_ficha desc nulls last, x.tiene_geo desc, x.created_at limit 1
 ) c on true
 left join lateral (
   -- Recibos de Zettle ligados por número de recibo, desde (a) las citas de CUALQUIER ficha de esta clienta (mismo celular y sucursal,
