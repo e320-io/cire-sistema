@@ -41,9 +41,11 @@ export default function AgendarNueva({ api, slug, sucursal, info, compra, onVolv
     if (paso !== "servicio" || grupos) return;
     correr(async () => {
       const j = await api("servicios"); setGrupos(j.grupos); setAbierta(j.grupos.find((g) => esCombo(g))?.categoria || "zonas");
-      // Compra en línea: si la zona comprada aparece en el catálogo, se busca de una vez.
-      const zona = norm((compra?.zonas || "").split(",")[0].replace(/\(.*\)/, "")).trim();
-      if (zona && j.grupos.some((g) => g.items.some((i) => norm(i.nombre).includes(zona)))) setQ(zona);
+      // Compra en línea: si la zona comprada aparece en el catálogo, se busca de una vez. Se compara palabra por
+      // palabra porque los nombres no siempre van en el mismo orden ("Bikini Sexy" en la tienda, "Sexy Bikini Mujer" aquí).
+      const palabras = norm((compra?.zonas || "").split(",")[0].replace(/\(.*\)/, "")).split(/\s+/).filter(Boolean);
+      const item = palabras.length && j.grupos.filter((g) => !esCombo(g)).flatMap((g) => g.items).find((i) => palabras.every((w) => norm(i.nombre).split(/\s+/).includes(w)));
+      if (item) setQ(norm(item.nombre.replace(/\s*\(.*\)\s*$/, "")));
     });
   }, [paso]); // eslint-disable-line
 
