@@ -18,7 +18,15 @@ async function cargarCalendario(sucNames) {
     out.push(...data);
     if (data.length < 1000) break;
   }
-  return out;
+  // Correo: vive en la ficha (clientas.email), no en la vista; se trae aparte (solo las fichas que lo tienen) y se une por clienta_id
+  const correos = new Map();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase.from("clientas").select("id,email").in("sucursal_nombre", sucNames).not("email", "is", null).neq("email", "").order("id").range(from, from + 999);
+    if (error) break; // sin correos no se rompe la pestaña
+    for (const r of data) correos.set(r.id, r.email.trim());
+    if (data.length < 1000) break;
+  }
+  return out.map((c) => (c.clienta_id && correos.has(c.clienta_id) ? { ...c, email: correos.get(c.clienta_id) } : c));
 }
 
 const VISTAS = [["resumen", "📊", "Resumen"], ["mapa", "🗺", "Mapa"], ["clientas", "👥", "Clientas"], ["zonas", "📍", "Zonas"], ["ligar", "🔗", "Sin ligar"]];

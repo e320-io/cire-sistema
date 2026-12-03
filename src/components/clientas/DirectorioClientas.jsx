@@ -30,9 +30,9 @@ export default function DirectorioClientas({ filas, preset, setPreset, T, light,
   const lista = useMemo(() => {
     const f = CHIPS.find(([k]) => k === preset)?.[2] || (() => true);
     const nq = norm(q).trim();
-    const out = filas.filter(f).filter((c) => !nq || norm([c.nombre, c.telefono, c.colonia, c.alcaldia, ...paqActivos(c).map((p) => p.nombre)].join(" ")).includes(nq));
+    const out = filas.filter(f).filter((c) => !nq || norm([c.nombre, c.telefono, c.email, c.colonia, c.alcaldia, ...paqActivos(c).map((p) => p.nombre)].join(" ")).includes(nq));
     const val = {
-      nombre: (c) => norm(nombreLimpio(c.nombre)), sucursal: (c) => c.sucursal_nombre, zona: (c) => norm(zonaDe(c)) || null,
+      nombre: (c) => norm(nombreLimpio(c.nombre)), sucursal: (c) => c.sucursal_nombre, zona: (c) => norm(zonaDe(c)) || null, correo: (c) => (c.email || "").toLowerCase() || null,
       paquetes: (c) => minRestantes(c), proxima: (c) => c.proxima_cita || null,
     }[orden.k];
     return out.sort((a, b) => {
@@ -53,7 +53,7 @@ export default function DirectorioClientas({ filas, preset, setPreset, T, light,
   const que = QUE[preset];
   const [aviso, setAviso] = useState("");
   const guardado = async (msg) => { setAviso(msg); setTimeout(() => setAviso(""), 8000); await onGuardado?.(); };
-  const cols = [["nombre", "Clienta"], ["sucursal", "Sucursal"], ["zona", "Zona"], ["paquetes", "Paquetes activos y sellos"], ["proxima", "Próxima cita"], [null, "Estado"]];
+  const cols = [["nombre", "Clienta"], ["sucursal", "Sucursal"], ["zona", "Zona"], ["correo", "Correo"], ["paquetes", "Paquetes activos y sellos"], ["proxima", "Próxima cita"], [null, "Estado"]];
   const colsVista = que ? [...cols, [null, "Completar aquí"]] : cols;
   const th = { padding: "10px 10px", textAlign: "left", fontSize: 11, color: T.sub, fontWeight: 600, whiteSpace: "nowrap", position: "sticky", top: 0, background: T.pageBg, zIndex: 1 };
   const td = { padding: "10px", verticalAlign: "middle" };
@@ -88,6 +88,7 @@ export default function DirectorioClientas({ filas, preset, setPreset, T, light,
                 <td style={td}><div style={{ fontWeight: 600 }}>{nombreLimpio(c.nombre)}</div><div style={{ fontSize: 11, color: T.faint }}>{c.telefono || "sin teléfono"}</div></td>
                 <td style={{ ...td, color: colorSuc(c.sucursal_nombre, light), fontWeight: 600 }}>{c.sucursal_nombre}</td>
                 <td style={{ ...td, color: zonaDe(c) ? S.txt : T.faint }}>{zonaDe(c) || "—"}</td>
+                <td style={{ ...td, fontSize: 12, color: c.email ? S.txt : T.faint, maxWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={c.email || ""}>{c.email || "—"}</td>
                 <td style={{ ...td, minWidth: 230 }}><Paquetes c={c} T={T} /></td>
                 <td style={td}>{c.proxima_cita ? fechaCorta(c.proxima_cita) : <span style={{ color: T.faint }}>—</span>}</td>
                 <td style={td}><Badge k={estadoDe(c)} /></td>
@@ -162,6 +163,8 @@ function Ficha({ c, onClose, T, light, S }) {
             <a href={`https://wa.me/52${tel}`} target="_blank" rel="noreferrer" style={{ ...S.chip(true), textDecoration: "none", background: "#10b981", borderColor: "#10b981" }}>💬 WhatsApp</a>
             <a href={`tel:+52${tel}`} style={{ ...S.chip(false), textDecoration: "none" }}>📞 {tel}</a>
           </div>)}
+
+        {c.email && <div style={{ marginTop: 10, fontSize: 13 }}><a href={`mailto:${c.email}`} style={{ color: "#2721E8", textDecoration: "none" }}>✉ {c.email}</a></div>}
 
         {sec("TARJETA WALLET · VISTA PREVIA", <TarjetaPreview c={c} T={T} />)}
         {sec("DOMICILIO", c.lat != null || c.direccion ? <>
