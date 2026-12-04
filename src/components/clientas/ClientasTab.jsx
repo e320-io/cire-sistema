@@ -8,6 +8,7 @@ import MapaClientas from "./MapaClientas.jsx";
 import DirectorioClientas from "./DirectorioClientas.jsx";
 import ZonasClientas from "./ZonasClientas.jsx";
 import SinLigar from "./SinLigar.jsx";
+import LeadMagnet from "./LeadMagnet.jsx";
 
 // Clientas del Google Calendar (sync-tarjetas → tarj_*) con domicilio y ventas empatados por celular (vista clientas_calendario, migración 061).
 async function cargarCalendario(sucNames) {
@@ -65,7 +66,7 @@ function sinRepetidas(rows) {
 const comoFila = (h) => ({ ...h, historica: true, clienta_id: h.id, telefono: h.tel10 || h.telefono || null, nombre: h.nombre, nivel: null, n_paquetes: 0, n_paquetes_activos: 0,
   sesiones_total: 0, sesiones_usadas: 0, paquetes: [], ingreso_total: 0, n_ventas: 0, proxima_cita: null, ultima_cita: null, tiene_tarjeta: false });
 
-const VISTAS = [["resumen", "📊", "Resumen"], ["mapa", "🗺", "Mapa"], ["clientas", "👥", "Clientas"], ["zonas", "📍", "Zonas"], ["ligar", "🔗", "Sin ligar"]];
+const VISTAS = [["resumen", "📊", "Resumen"], ["mapa", "🗺", "Mapa"], ["clientas", "👥", "Clientas"], ["zonas", "📍", "Zonas"], ["ligar", "🔗", "Sin ligar"], ["leads", "✉️", "Lead magnet"]];
 
 export default function ClientasTab({ sucNames = SUCURSALES_NAMES, usuario = null }) {
   const { light, T } = useT();
@@ -126,19 +127,20 @@ export default function ClientasTab({ sucNames = SUCURSALES_NAMES, usuario = nul
               {ico} {l}
             </div>))}
         </div>
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", paddingBottom: 6, alignItems: "center" }}>
+        {vista !== "leads" && <div style={{ display: "flex", gap: 6, flexWrap: "wrap", paddingBottom: 6, alignItems: "center" }}>
           {[[false, "Activas (calendario)"], [true, "Todas (con antiguas)"]].map(([v, l]) => (
             <button key={l} onClick={() => setTodas(v)} style={S.chip(todas === v)} title={v ? "Suma las clientas del POS que ya no están en el calendario, una por persona" : "Solo las clientas que están en el calendario"}>{l}</button>))}
           {(cargandoHist || cargandoAntiguas) && <span style={{ fontSize: 12, color: T.faint }}>cargando antiguas…</span>}
-        </div>
-        {sucNames.length > 1 && (
+        </div>}
+        {sucNames.length > 1 && vista !== "leads" && (
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", paddingBottom: 6 }}>
             {["Todas", ...sucNames].map((s) => (
               <button key={s} onClick={() => setSuc(s)} style={{ ...S.chip(suc === s), ...(suc === s && s !== "Todas" ? { background: COLORES[s], borderColor: COLORES[s] } : {}) }}>{s}</button>))}
           </div>)}
       </div>
 
-      {error ? <div style={{ ...S.card, color: "#ef4444" }}>{error}</div>
+      {vista === "leads" ? <LeadMagnet sucNames={sucNames} T={T} light={light} usuario={usuario} />
+        : error ? <div style={{ ...S.card, color: "#ef4444" }}>{error}</div>
         : !cal ? <div style={{ ...S.card, color: T.sub }}>Cargando clientas…</div>
         : <>
           {vista === "resumen" && <ResumenClientas filas={filas} suc={suc} sucNames={sucNames} T={T} light={light} irALista={irALista} />}
