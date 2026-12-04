@@ -15,6 +15,8 @@ for (const f of [".env.local", ".env"]) {
   for (const l of fs.readFileSync(p, "utf8").split("\n")) { const m = l.match(/^\s*([\w.-]+)\s*=\s*(.*)\s*$/); if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^["']|["']$/g, ""); }
 }
 const archivo = process.argv[2], aplicar = process.argv.includes("--aplicar");
+const SUCURSAL = (process.argv.find((x) => x.startsWith("--sucursal=")) || "--sucursal=Metepec").slice(11); // Metepec (por defecto), Valle, Coapa, Oriente, Polanco
+const SLUG = SUCURSAL.toLowerCase();
 if (!archivo) { console.error('Uso: node scripts/importar-metepec.mjs "<archivo.csv>" [--aplicar]'); process.exit(1); }
 const sb = createClient(process.env.VITE_SUPABASE_URL, process.env.VITE_SUPABASE_KEY);
 
@@ -63,11 +65,11 @@ const cuenta = {}; for (const r of d) { const t = tel10(r[I.tel]); if (t) cuenta
 
 const fichas = [];
 for (let f = 0; ; f += 1000) {
-  const { data, error } = await sb.from("clientas").select("id,nombre,created_at,telefono,email,fecha_nacimiento,direccion,como_nos_conocio,fecha_ingreso,lat,geo_precision").eq("sucursal_nombre", "Metepec").order("id").range(f, f + 999);
+  const { data, error } = await sb.from("clientas").select("id,nombre,created_at,telefono,email,fecha_nacimiento,direccion,como_nos_conocio,fecha_ingreso,lat,geo_precision").eq("sucursal_nombre", SUCURSAL).order("id").range(f, f + 999);
   if (error) throw error; fichas.push(...data); if (data.length < 1000) break;
 }
 // Hay VARIAS fichas por persona (una por visita). Se escribe en UNA por celular: la que usa el dashboard (clientas_calendario.clienta_id) y, si no hay, la más antigua.
-const { data: usadas } = await sb.from("clientas_calendario").select("clienta_id").eq("sucursal_nombre", "Metepec").not("clienta_id", "is", null).limit(2000);
+const { data: usadas } = await sb.from("clientas_calendario").select("clienta_id").eq("sucursal_nombre", SUCURSAL).not("clienta_id", "is", null).limit(2000);
 const idsDashboard = new Set((usadas || []).map((x) => x.clienta_id));
 const porTelTodas = new Map();
 for (const c of fichas) { const t = tel10(c.telefono); if (t) porTelTodas.set(t, [...(porTelTodas.get(t) || []), c]); }
@@ -106,7 +108,7 @@ for (let r of d) {
   }
 }
 fs.mkdirSync(path.join(root, "scripts", "data"), { recursive: true });
-fs.writeFileSync(path.join(root, "scripts", "data", "metepec_plan.json"), JSON.stringify({ plan, revisar, omitidas }, null, 1));
+fs.writeFileSync(path.join(root, "scripts", "data", `${SLUG}_plan.json`), JSON.stringify({ plan, revisar, omitidas }, null, 1));
 const n = (k) => plan.filter((p) => k in p.set).length;
 console.log(`CSV: ${d.length} filas | fichas a completar: ${plan.length} (correo ${n("email")}, nacimiento ${n("fecha_nacimiento")}, domicilio ${n("direccion")}, cómo nos conoció ${n("como_nos_conocio")}, fecha de ingreso ${n("fecha_ingreso")})`);
 console.log("Omitidas:", omitidas, "| celular coincide pero el nombre NO se parece (a revisar):", revisar.length);
