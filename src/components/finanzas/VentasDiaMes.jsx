@@ -17,6 +17,8 @@ const COLOR_META = "#d97706", COLOR_PRON = "#6b7280";
 const mediana = (a) => { const o = [...a].sort((x, y) => x - y); const m = o.length >> 1; return o.length % 2 ? o[m] : (o[m - 1] + o[m]) / 2; };
 
 // historial: [{mes:"YYYY-MM", [sucursal]: venta}] (el mismo que usa el comparativo de sucursales)
+const LS_OCULTAS = "cire_ventasdia_ocultas";
+
 export default function VentasDiaMes({ mesY, mesM, hoy, historial = [] }) {
   const { T, light } = useT();
   const [tickets, setTickets] = useState([]);
@@ -26,6 +28,15 @@ export default function VentasDiaMes({ mesY, mesM, hoy, historial = [] }) {
   const [tickMode, setTickMode] = useState(false);
   const [suc, setSuc] = useState("Todas");
   const [foco, setFoco] = useState(null); // año resaltado al pasar el cursor por la leyenda
+  // Líneas apagadas (años y escenarios). Por defecto solo se ve lo esencial: este año, el pasado, meta y ritmo.
+  const [ocultas, setOcultas] = useState(() => {
+    try { const g = JSON.parse(localStorage.getItem(LS_OCULTAS)); if (Array.isArray(g)) return new Set(g.map((k) => (/^a-?\d+$/.test(k) ? mesY + Number(k.slice(1)) : k))); } catch {}
+    return new Set([mesY - 3, mesY - 2, "pron"]);
+  });
+  useEffect(() => { try { localStorage.setItem(LS_OCULTAS, JSON.stringify([...ocultas].map((k) => (typeof k === "number" ? `a${k - mesY}` : k)))); } catch {} }, [ocultas]);
+  const [modal, setModal] = useState(false);
+  const ver = (k) => !ocultas.has(k);
+  const alternar = (k) => setOcultas((prev) => { const n = new Set(prev); n.has(k) ? n.delete(k) : n.add(k); return n; });
 
   const mm = String(mesM).padStart(2, "0");
   const nombreMes = new Date(mesY, mesM - 1, 1).toLocaleDateString("es-MX", { month: "long" });
@@ -223,6 +234,16 @@ export default function VentasDiaMes({ mesY, mesM, hoy, historial = [] }) {
     );
   };
 
+  const lineas = [
+    ...series.map((a) => ({ k: a, nombre: `${mesCorto} ${a}`, color: COLORES_ANIO[anios.indexOf(a)], estilo: "solid" })),
+    ...(esc.metaTotal > 0 ? [{ k: "meta", nombre: `Meta (mejor ${mesCorto} +20%)`, color: COLOR_META, estilo: "solid" }] : []),
+    ...(esc.pronTotal > 0 ? [{ k: "pron", nombre: "Pronóstico", color: COLOR_PRON, estilo: "dashed" }] : []),
+    ...(esc.ritmoCierre > 0 ? [{ k: "ritmo", nombre: "Ritmo en vivo", color: COLORES_ANIO[3], estilo: "dotted" }] : []),
+  ];
+  const muestra = (l) => l.estilo === "solid"
+    ? <span style={{ width: 14, height: 4, borderRadius: 2, background: l.color }} />
+    : <span style={{ width: 14, height: 0, borderTop: `3px ${l.estilo} ${l.color}` }} />;
+
   const btn = (activo) => ({
     padding: "9px 18px", fontSize: "13px", cursor: "pointer", border: "none",
     background: activo ? "#111" : "transparent", color: activo ? "#fff" : T.text, fontWeight: activo ? 600 : 400,
@@ -294,11 +315,11 @@ export default function VentasDiaMes({ mesY, mesM, hoy, historial = [] }) {
               <XAxis dataKey="dia" tick={{ fontSize: 11, fill: T.faint }} axisLine={false} tickLine={false} />
               <YAxis tick={{ fontSize: 11, fill: T.faint }} axisLine={false} tickLine={false} width={48} tickFormatter={tickMode ? undefined : k$} />
               <Tooltip content={<TooltipComp />} cursor={{ stroke: T.faint, strokeDasharray: "3 3" }} />
-              {acum && esc.pronTotal > 0 && <Area dataKey="banda" stroke="none" fill={COLOR_META} fillOpacity={0.1} isAnimationActive={false} activeDot={false} tooltipType="none" legendType="none" />}
-              {esc.metaTotal > 0 && <Line type="linear" dataKey="meta" stroke={COLOR_META} strokeWidth={2.6} dot={false} isAnimationActive={false} connectNulls={false} />}
-              {esc.pronTotal > 0 && <Line type="linear" dataKey="pron" stroke={COLOR_PRON} strokeWidth={2.2} strokeDasharray="6 4" dot={false} isAnimationActive={false} connectNulls={false} />}
-              {esc.ritmoCierre > 0 && <Line type="linear" dataKey="ritmo" stroke={COLORES_ANIO[3]} strokeWidth={2.6} strokeDasharray="2 4" dot={false} isAnimationActive={false} connectNulls={false} />}
-              {series.map((a) => {
+              {acum && esc.pronTotal > 0 && ver("pron") && ver("meta") && <Area dataKey="banda" stroke="none" fill={COLOR_META} fillOpacity={0.1} isAnimationActive={false} activeDot={false} tooltipType="none" legendType="none" />}
+              {esc.metaTotal > 0 && ver("meta") && <Line type="linear" dataKey="meta" stroke={COLOR_META} strokeWidth={2.6} dot={false} isAnimationActive={false} connectNulls={false} />}
+              {esc.pronTotal > 0 && ver("pron") && <Line type="linear" dataKey="pron" stroke={COLOR_PRON} strokeWidth={2.2} strokeDasharray="6 4" dot={false} isAnimationActive={false} connectNulls={false} />}
+              {esc.ritmoCierre > 0 && ver("ritmo") && <Line type="linear" dataKey="ritmo" stroke={COLORES_ANIO[3]} strokeWidth={2.6} strokeDasharray="2 4" dot={false} isAnimationActive={false} connectNulls={false} />}
+              {series.filter(ver).map((a) => {
                 const apagada = foco != null && foco !== a;
                 return (
                   <Line key={a} type="linear" dataKey={a} name={String(a)} stroke={COLORES_ANIO[anios.indexOf(a)]}
@@ -306,11 +327,11 @@ export default function VentasDiaMes({ mesY, mesM, hoy, historial = [] }) {
                     dot={false} connectNulls={false} isAnimationActive={false} activeDot={{ r: 4 }} />
                 );
               })}
-              {acum && [["Meta", esc.metaTotal, COLOR_META], ["Pronóstico", esc.pronTotal, COLOR_PRON], ["Ritmo", esc.ritmoCierre, COLORES_ANIO[3]]].filter(([, v]) => v > 0).map(([n, v, c]) => (
+              {acum && [["Meta", esc.metaTotal, COLOR_META], ["Pronóstico", esc.pronTotal, COLOR_PRON], ["Ritmo", esc.ritmoCierre, COLORES_ANIO[3]]].filter(([n, v]) => v > 0 && ver({ Meta: "meta", Pronóstico: "pron", Ritmo: "ritmo" }[n])).map(([n, v, c]) => (
                 <ReferenceDot key={`esc${n}`} x={diasMes} y={v} r={4} fill={c} stroke="none" ifOverflow="visible"
                   label={({ viewBox }) => viewBox ? <text x={viewBox.x + 10} y={viewBox.y} dy={4} fontSize={11.5} fontWeight={700} fill={c} stroke={light ? "#faf9f6" : "#12121a"} strokeWidth={4} paintOrder="stroke" strokeLinejoin="round">{`${n} · ${fmtCorto(v)}`}</text> : null} />
               ))}
-              {acum && [mesY, mesY - 1].filter((a) => series.includes(a)).map((a) => {
+              {acum && [mesY, mesY - 1].filter((a) => series.includes(a) && ver(a)).map((a) => {
                 const dia = a === mesY ? Math.max(1, resumen.diaCorte) : diasMes;
                 const v = data[dia - 1]?.[a];
                 if (v == null) return null;
@@ -323,19 +344,41 @@ export default function VentasDiaMes({ mesY, mesM, hoy, historial = [] }) {
           </ResponsiveContainer>
         )}
       </div>
-      <div style={{ display: "flex", gap: "18px", flexWrap: "wrap", marginTop: "10px", fontSize: "12.5px", color: T.sub }}>
-        {series.map((a) => (
-          <span key={a} onMouseEnter={() => setFoco(a)} onMouseLeave={() => setFoco(null)}
-            style={{ display: "inline-flex", alignItems: "center", gap: "6px", cursor: "default", fontWeight: a === mesY ? 700 : 400, opacity: foco != null && foco !== a ? 0.4 : 1 }}>
-            <span style={{ width: 14, height: 4, borderRadius: 2, background: COLORES_ANIO[anios.indexOf(a)] }} />
-            {mesCorto} {a}
-          </span>
+      <div style={{ display: "flex", gap: "8px 10px", flexWrap: "wrap", alignItems: "center", marginTop: "10px", fontSize: "12.5px", color: T.sub }}>
+        <button onClick={() => setModal(true)} style={{ padding: "6px 14px", borderRadius: 99, fontSize: 12.5, cursor: "pointer", border: `1px solid ${T.div}`, background: "transparent", color: T.text, fontWeight: 600 }}>
+          ⚙ Líneas ({lineas.filter((l) => ver(l.k)).length}/{lineas.length})
+        </button>
+        {lineas.map((l) => (
+          <button key={String(l.k)} onClick={() => alternar(l.k)} title={ver(l.k) ? "Clic para ocultar" : "Clic para mostrar"}
+            onMouseEnter={() => typeof l.k === "number" && setFoco(l.k)} onMouseLeave={() => setFoco(null)}
+            style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "4px 10px", borderRadius: 99, cursor: "pointer", border: `1px solid ${T.div}`, background: "transparent", color: T.sub, fontSize: 12.5,
+              fontWeight: l.k === mesY ? 700 : 400, opacity: ver(l.k) ? 1 : 0.4, textDecoration: ver(l.k) ? "none" : "line-through" }}>
+            {muestra(l)}{l.nombre}
+          </button>
         ))}
-        {esc.metaTotal > 0 && <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}><span style={{ width: 14, height: 4, borderRadius: 2, background: COLOR_META }} />Meta (mejor {mesCorto} +20%)</span>}
-        {esc.pronTotal > 0 && <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}><span style={{ width: 14, height: 0, borderTop: `3px dashed ${COLOR_PRON}` }} />Pronóstico</span>}
-        {esc.ritmoCierre > 0 && <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}><span style={{ width: 14, height: 0, borderTop: `3px dotted ${COLORES_ANIO[3]}` }} />Ritmo en vivo</span>}
-        <span style={{ color: T.faint }}>· pasa el cursor sobre un año para resaltarlo</span>
       </div>
+      {modal && (
+        <div onClick={() => setModal(false)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.45)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ background: light ? "#fff" : "#1b1b27", color: T.text, borderRadius: 16, padding: 22, width: "100%", maxWidth: 400, boxShadow: "0 20px 60px rgba(0,0,0,.35)" }}>
+            <div style={{ fontSize: 17, fontWeight: 700 }}>Qué líneas ver</div>
+            <div style={{ fontSize: 12.5, color: T.sub, margin: "4px 0 14px" }}>Apaga lo que no necesitas para leer la gráfica más fácil.</div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
+              {[["Solo este año", () => setOcultas(new Set(lineas.map((l) => l.k).filter((k) => k !== mesY)))],
+                [`${mesY} vs ${mesY - 1}`, () => setOcultas(new Set(lineas.map((l) => l.k).filter((k) => k !== mesY && k !== mesY - 1)))],
+                ["Todo", () => setOcultas(new Set())]].map(([t, f]) => (
+                <button key={t} onClick={f} style={{ padding: "5px 12px", borderRadius: 99, fontSize: 12.5, cursor: "pointer", border: `1px solid ${T.div}`, background: "transparent", color: T.text }}>{t}</button>
+              ))}
+            </div>
+            {lineas.map((l) => (
+              <label key={String(l.k)} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 2px", cursor: "pointer", fontSize: 14, borderTop: `1px solid ${T.div}` }}>
+                <input type="checkbox" checked={ver(l.k)} onChange={() => alternar(l.k)} style={{ width: 17, height: 17 }} />
+                {muestra(l)}<span style={{ fontWeight: l.k === mesY ? 700 : 400 }}>{l.nombre}</span>
+              </label>
+            ))}
+            <button onClick={() => setModal(false)} style={{ marginTop: 16, width: "100%", padding: "10px", borderRadius: 10, border: "none", background: "#111", color: "#fff", fontSize: 14, fontWeight: 600, cursor: "pointer" }}>Listo</button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
