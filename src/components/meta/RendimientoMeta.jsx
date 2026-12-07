@@ -4,10 +4,10 @@ import { COLORES, fmt, fmtN, hoy } from "../../lib/constantes.js";
 import { META_TOKEN, supabase } from "../../lib/supabase.js";
 import VentasAnuncios from "./VentasAnuncios.jsx";
 import VentasTabla from "./VentasTabla.jsx";
-import { CUENTAS, SUCURSALES, anunciosDeCuenta, conVeredicto, porCuenta, porServicio, porSucursal, porSucursalServicio, totales, esperadoVenta, mensajesPorHora } from "./rendimiento.js";
+import { CUENTAS, SUCURSALES, anunciosDeCuenta, conVeredicto, porCuenta, porServicio, porSucursal, porSucursalServicio, totales, esperadoVenta, mensajesPorHora, etiquetaSucursal, servicioDash } from "./rendimiento.js";
 
 const $2 = (n) => (n == null ? "—" : `$${n.toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
-const COLOR_SERV = { "Láser CC": "#49B8D3", "Bikini": "#f472b6", "Bikini*": "#f472b6", "HIFU 4D": "#a855f7", "Facial": "#f59e0b", "Moldeo (drenaje)": "#10b981", "Otro": "#94a3b8" };
+const COLOR_SERV = { "Láser": "#49B8D3", "Bikini": "#f472b6", "HIFU": "#a855f7", "Remarketing": "#f97316", "Facial": "#f59e0b", "Moldeo": "#10b981", "Otro": "#94a3b8" };
 
 // Dona SVG: partes = [{ nombre, valor }]. Al pasar el cursor por un tramo (o su renglón de la leyenda) se resalta
 // y se muestra su detalle en un globo junto al cursor y en el centro.
@@ -18,7 +18,7 @@ function Dona({ titulo, partes, total, formato, T }) {
   const lista = partes.filter((p) => p.valor > 0);
   const pct = (v) => Math.round((v / total) * 100);
   const activo = lista.find((p) => p.nombre === hover);
-  const color = (n) => COLOR_SERV[n] || "#94a3b8";
+  const color = (n) => COLOR_SERV[n.replace(/\*$/, "")] || "#94a3b8";
   const mover = (e) => { const r = e.currentTarget.getBoundingClientRect(); setPos({ x: e.clientX - r.left, y: e.clientY - r.top }); };
   let acum = 0;
   return (
@@ -234,10 +234,9 @@ export default function RendimientoMeta({ mes, usuario }) {
   const roi = (ing, gasto) => (gasto > 0 && ing > 0 ? ing / gasto : null);
   const ventasV = modo === "hoy" ? ventas.filter((v) => v.fecha === hoy()) : ventas; // ventas del periodo visible
   const tv = resumenVentas(ventasV);
-  const claveServ = (v) => (v.servicio === "Bikini" && ["Valle", "Coapa", "Polanco"].includes(v.sucursal) ? "Bikini*" : v.servicio);
   const vSuc = (s) => resumenVentas(ventasV.filter((v) => v.sucursal === s));
-  const vSucServ = (s, sv) => resumenVentas(ventasV.filter((v) => v.sucursal === s && claveServ(v) === sv));
-  const vServ = (sv) => resumenVentas(ventasV.filter((v) => v.servicio === sv));
+  const vSucServ = (s, sv) => resumenVentas(ventasV.filter((v) => v.sucursal === s && servicioDash(v.servicio) === sv));
+  const vServ = (sv) => resumenVentas(ventasV.filter((v) => servicioDash(v.servicio) === sv));
   const x2 = (n) => (n == null ? "—" : `${n.toFixed(2)}×`);
   const mesTxt = new Date(mes + "-01T12:00:00").toLocaleDateString("es-MX", { month: "long", year: "numeric" });
   const ordenar = (k) => setOrden((o) => ({ k, dir: o.k === k ? -o.dir : -1 }));
@@ -286,7 +285,7 @@ export default function RendimientoMeta({ mes, usuario }) {
 
         {/* Una tarjeta por sucursal */}
         <div>
-          {titulo("POR SUCURSAL · MENSAJES Y GASTO DE CADA SERVICIO", "ROI real = lo cobrado a la fecha (anticipos, o el total si ya liquidó) ÷ gasto. ROI esperado = precio completo de lo capturado ÷ gasto, si todas liquidan. Las barras comparan los servicios de cada sucursal. * Aproximado: el Bikini de Valle, Polanco y Coapa corre en un solo conjunto y se reparte en tres partes iguales; las campañas de las 5 sucursales, en cinco.")}
+          {titulo("POR SUCURSAL · MENSAJES Y GASTO DE CADA SERVICIO", "ROI real = lo cobrado a la fecha (anticipos, o el total si ya liquidó) ÷ gasto. ROI esperado = precio completo de lo capturado ÷ gasto, si todas liquidan. Las barras comparan los servicios de cada sucursal. Servicios clasificados por la ruta completa del anuncio (igual que el cierre diario). * Aproximado: lo que corre en un solo conjunto se reparte: Valle, Polanco y Coapa sin sucursal en tres partes iguales, «Coapa-Valle-Polanco» 40/40/20 y Remarketing 20% a cada una de las 5 sucursales.")}
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(470px,1fr))", gap: "14px" }}>
             {SUCURSALES.map((s) => {
               const filas = d.matriz.filter((f) => f.sucursal === s);
@@ -305,8 +304,8 @@ export default function RendimientoMeta({ mes, usuario }) {
                     ROI real <b style={{ color: v.real > 0 ? "#10b981" : T.text }}>{M(x2(roi(v.real, tot.gasto)))}</b> · ROI esperado <b style={{ color: v.esp > 0 ? "#49B8D3" : T.text }}>{M(x2(roi(v.esp, tot.gasto)))}</b></div>; })()}
                   {graficos.has(s) ? (
                     <div style={{ display: "flex", gap: "16px", flexWrap: "wrap" }}>
-                      <Dona T={T} titulo="% DEL GASTO" partes={filas.map((f) => ({ nombre: f.servicio, valor: f.gasto }))} total={tot.gasto} formato={(v) => M(fmt(Math.round(v)))} />
-                      <Dona T={T} titulo="% DE MENSAJES" partes={filas.map((f) => ({ nombre: f.servicio, valor: f.mensajes }))} total={tot.mensajes} formato={(v) => fmtN(Math.round(v))} />
+                      <Dona T={T} titulo="% DEL GASTO" partes={filas.map((f) => ({ nombre: f.servicio + (f.aprox ? "*" : ""), valor: f.gasto }))} total={tot.gasto} formato={(v) => M(fmt(Math.round(v)))} />
+                      <Dona T={T} titulo="% DE MENSAJES" partes={filas.map((f) => ({ nombre: f.servicio + (f.aprox ? "*" : ""), valor: f.mensajes }))} total={tot.mensajes} formato={(v) => fmtN(Math.round(v))} />
                     </div>
                   ) : (
                   <table style={{ width: "100%", borderCollapse: "collapse", tableLayout: "fixed" }}>
@@ -314,7 +313,7 @@ export default function RendimientoMeta({ mes, usuario }) {
                     <thead><tr><th style={{ ...th, ...tl, padding: "8px 4px" }}>SERVICIO</th><th style={{ ...th, padding: "8px 4px" }}>MSJ</th><th style={{ ...th, padding: "8px 4px" }}>GASTO</th><th style={{ ...th, padding: "8px 4px" }} title="Costo por mensaje">C/MSJ</th><th style={{ ...th, padding: "8px 4px" }} title="Cobrado a la fecha">COBRADO</th><th style={{ ...th, padding: "8px 4px" }} title="Precio completo de lo capturado">ESPERADO</th><th style={{ ...th, padding: "8px 4px" }} title="Cobrado a la fecha ÷ gasto">ROI REAL</th><th style={{ ...th, padding: "8px 4px" }} title="Precio completo de lo capturado ÷ gasto">ROI ESP.</th></tr></thead>
                     <tbody>{filas.map((f) => (
                       <tr key={f.servicio}>
-                        <td style={{ ...td, ...tl, padding: "8px 4px", overflow: "hidden", textOverflow: "ellipsis" }} title={f.servicio}>{f.servicio}<Barra v={f.gasto} max={maxG} c={COLORES[s]} />
+                        <td style={{ ...td, ...tl, padding: "8px 4px", overflow: "hidden", textOverflow: "ellipsis" }} title={f.servicio}>{f.servicio}{f.aprox ? "*" : ""}<Barra v={f.gasto} max={maxG} c={COLORES[s]} />
 </td>
                         <td style={{ ...td, padding: "8px 4px" }}>{fmtN(Math.round(f.mensajes))}</td><td style={{ ...td, padding: "8px 4px" }}>{M(fmt(Math.round(f.gasto)))}</td><td style={{ ...td, padding: "8px 4px" }}>{f.costoMensaje == null ? "—" : M(`$${Math.round(f.costoMensaje)}`)}</td>
                         {(() => { const v = vSucServ(s, f.servicio); const tip = !verMontos ? "" : v.n === 0 ? "Sin ventas registradas" : `${v.n} ${v.n === 1 ? "venta" : "ventas"} · cobrado ${fmt(v.real)} · esperado ${fmt(v.esp)}`; return <><td style={{ ...td, padding: "8px 4px", color: v.real > 0 ? T.text : T.faint }} title={tip}>{v.real > 0 ? M(fmt(v.real)) : "—"}</td><td style={{ ...td, padding: "8px 4px", color: v.esp > 0 ? T.text : T.faint }} title={tip}>{v.esp > 0 ? M(fmt(v.esp)) : "—"}</td><td style={{ ...td, padding: "8px 4px", fontWeight: v.real > 0 ? 700 : 400, color: v.real > 0 ? "#10b981" : T.faint }} title={tip}>{M(x2(roi(v.real, f.gasto)))}</td><td style={{ ...td, padding: "8px 4px", fontWeight: v.esp > 0 ? 700 : 400, color: v.esp > 0 ? "#49B8D3" : T.faint }} title={tip}>{M(x2(roi(v.esp, f.gasto)))}</td></>; })()}
@@ -326,7 +325,6 @@ export default function RendimientoMeta({ mes, usuario }) {
               );
             })}
           </div>
-          {d.sucs.some((f) => f.sucursal === "Sin asignar") && <div style={{ fontSize: "11px", color: "#f0c040", marginTop: "8px" }}>Hay anuncios que no se pudieron asignar a una sucursal por su nombre (ver tabla de anuncios).</div>}
         </div>
 
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(340px,1fr))", gap: "14px" }}>
@@ -338,7 +336,7 @@ export default function RendimientoMeta({ mes, usuario }) {
             </table>
           </div>
           <div className="glass" style={{ padding: "20px", overflowX: "auto" }}>
-            {titulo("POR SERVICIO", "Suma de todas las sucursales. Láser CC incluye SOP.")}
+            {titulo("POR SERVICIO", "Suma de todas las sucursales. Láser incluye SOP y axilas.")}
             <table style={{ width: "100%", borderCollapse: "collapse" }}>
               <thead><tr><th style={{ ...th, ...tl }}>SERVICIO</th><th style={th}>GASTO</th><th style={th}>MENSAJES</th><th style={th}>C/MENSAJE</th><th style={th}>% GASTO</th><th style={th}>% MSJ</th><th style={th}>VENTAS</th><th style={th}>COBRADO</th><th style={th}>ESPERADO</th><th style={th}>ROI REAL</th><th style={th}>ROI ESP.</th></tr></thead>
               <tbody>{d.servicios.map((f) => (
@@ -365,7 +363,7 @@ export default function RendimientoMeta({ mes, usuario }) {
               </tr></thead>
               <tbody>{filtrados.map((a) => (
                 <tr key={a.adId}>
-                  <td style={{ ...td, ...tl }}>{a.sucursal}</td><td style={{ ...td, ...tl }}>{a.servicio}</td><td style={{ ...td, ...tl, maxWidth: "320px", overflow: "hidden", textOverflow: "ellipsis" }} title={a.anuncio}>{a.anuncio}</td>
+                  <td style={{ ...td, ...tl }}>{etiquetaSucursal(a.sucursal)}</td><td style={{ ...td, ...tl }}>{a.servicio}</td><td style={{ ...td, ...tl, maxWidth: "320px", overflow: "hidden", textOverflow: "ellipsis" }} title={a.anuncio}>{a.anuncio}</td>
                   <td style={td}>{M(fmt(a.gasto))}</td><td style={td}>{fmtN(a.mensajes)}</td><td style={td}>{M($2(a.costoMensaje))}</td>
                   <td style={{ ...td, fontWeight: VCOLOR[a.veredicto] ? 700 : 400, color: VCOLOR[a.veredicto] || T.sub }}>{a.veredicto}</td>
                 </tr>
