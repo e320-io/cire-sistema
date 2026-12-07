@@ -7,9 +7,14 @@ const ACCIONES_MENSAJE = [
 ];
 
 export const SUCURSALES = ["Valle", "Coapa", "Polanco", "Oriente", "Metepec"];
-export const BIKINI_MULTI = "Valle + Polanco + Coapa";
-const TRES = "Valle + Polanco + Coapa (todas)"; // campañas sin sucursal en la cuenta compartida: tercios, conservando el servicio
-const SUC_BIKINI_MULTI = ["Valle", "Coapa", "Polanco"];
+const CDMX3 = ["Valle", "Coapa", "Polanco"];
+// Sucursal "virtual" de lo que se reparte (igual que el cierre diario, supabase/functions/_shared/resumen-mensajes.js):
+export const COMPARTIDO = "COMPARTIDO"; // cuenta Valle·Polanco·Coapa sin sucursal en el nombre: tercios
+export const IMG3 = "IMG3";             // "Coapa-Valle-Polanco": 40/40/20
+export const TODAS = "TODAS";           // Remarketing: 20% a cada una de las 5 sucursales
+export const etiquetaSucursal = (s) => ({ COMPARTIDO: "Valle · Polanco · Coapa", IMG3: "Coapa · Valle · Polanco (40/40/20)", TODAS: "Las 5 (20% c/u)" }[s] || s);
+/** Las ventas se capturan con las categorías del catálogo ("Láser CC", "HIFU 4D", "Moldeo (drenaje)"); aquí se llevan a los nombres del cierre diario. */
+export const servicioDash = (v) => ({ "Láser CC": "Láser", "HIFU 4D": "HIFU", "Moldeo (drenaje)": "Moldeo" }[v] || v);
 export const REGLAS = { minGasto: 100, bajo: 0.8, alto: 1.5 };
 
 const sinAcentos = (t) => String(t ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
@@ -28,27 +33,30 @@ export const CUENTAS = (() => {
 })();
 
 
-/** Sucursal y servicio a partir del nombre del anuncio ("Sucursal | Servicio o CC-n | Título"), con respaldo en conjunto y campaña. */
+/** Sucursal y servicio de un anuncio. Mismas reglas que el cierre diario (clasificar en resumen-mensajes.js): si cambian allá, cambian aquí.
+ *  Servicio: primero el anuncio; si no, conjunto y campaña. Las campañas RMK son Remarketing (se reparten 20% a cada sucursal). */
 export function clasificar(nombre, conjunto = "", campana = "") {
   const p = String(nombre).split("|").map((s) => s.trim());
-  const n = sinAcentos(nombre);
-  const contexto = sinAcentos(`${conjunto} ${campana}`);
+  const n = sinAcentos(nombre), ctx = sinAcentos(`${conjunto} ${campana}`);
   const sucDe = (t) => SUCURSALES.find((s) => sinAcentos(t).includes(sinAcentos(s)));
-
+  const tok = (t, re) => new RegExp(`(^|[\\s_|-])(${re})`).test(t);
   let servicio = "Otro";
-  if (n.includes("bikini") || /(^|[\s_|-])bf[\s_-]?\d/.test(n)) servicio = "Bikini";
-  else if (n.includes("hifu")) servicio = "HIFU 4D";
+  if (sinAcentos(campana).includes("rmk")) servicio = "Remarketing";
+  else if (n.includes("bik") || n.includes("bkn") || /(^|[\s_|-])bf[\s_-]?\d/.test(n)) servicio = "Bikini";
+  else if (n.includes("hifu")) servicio = "HIFU";
   else if (n.includes("facial")) servicio = "Facial";
-  else if (n.includes("moldeo") || n.includes("drenaje")) servicio = "Moldeo (drenaje)";
-  else if (/(^|[\s_|-])(sop|cc|laser|depil)/.test(n) || /_cc_/.test(n)) servicio = "Láser CC";
-
-  let sucursal = sucDe(p[0]);
-  if (!sucursal) sucursal = sucDe(p[1] || "");
-  if (servicio === "Bikini" && !sucursal) sucursal = BIKINI_MULTI;
-  if (servicio === "Bikini" && sucursal && !["Oriente", "Metepec"].includes(sucursal)) sucursal = BIKINI_MULTI;
-  if (!sucursal) {
-    if (contexto.includes("axila gratis") || contexto.includes("5 sucursales")) sucursal = "Todas";
-    else sucursal = sucDe(contexto) || "Sin asignar";
+  else if (n.includes("moldeo") || n.includes("drenaje")) servicio = "Moldeo";
+  else if (tok(n, "sop|cc|laser|depil|axila") || /_cc_/.test(n)) servicio = "Láser";
+  else if (tok(ctx, "cc")) servicio = "Láser";
+  else if (ctx.includes("bikini")) servicio = "Bikini";
+  else if (ctx.includes("hifu")) servicio = "HIFU";
+  let sucursal;
+  if (servicio === "Remarketing") sucursal = TODAS;
+  else {
+    sucursal = sucDe(p[0]) || sucDe(p[1] || "");
+    if (!sucursal && ["coapa", "valle", "polanco"].every((x) => ctx.includes(x))) sucursal = IMG3;
+    if (!sucursal && servicio === "Bikini") sucursal = sucDe(ctx) || COMPARTIDO;
+    if (!sucursal) sucursal = ctx.includes("axila gratis") || ctx.includes("5 sucursales") ? COMPARTIDO : sucDe(ctx) || COMPARTIDO;
   }
   return { sucursal, servicio };
 }
@@ -72,10 +80,9 @@ export async function anunciosDeCuenta(cuenta, since, until) {
       if (json.error) return { filas, error: json.error.message };
       for (const r of json.data || []) {
         const acc = (r.actions || []).find((a) => ACCIONES_MENSAJE.includes(a.action_type));
-        let { sucursal, servicio } = clasificar(r.ad_name, r.adset_name, r.campaign_name);
-        // Cada sucursal con cuenta propia cobra todo ahí; en la compartida, lo que no dice sucursal va en tercios
-        if (cuenta.sucursal) sucursal = cuenta.sucursal;
-        else if (sucursal === "Todas" || sucursal === "Sin asignar") sucursal = TRES;
+        // Cada sucursal con cuenta propia cobra todo ahí; en la compartida, lo repartible se reparte en repartir()
+        const k = clasificar(r.ad_name, r.adset_name, r.campaign_name);
+        const sucursal = cuenta.sucursal || k.sucursal, servicio = k.servicio;
         filas.push({
           cuenta: cuenta.nombre, adId: String(r.ad_id), anuncio: r.ad_name, conjunto: r.adset_name, campana: r.campaign_name,
           gasto: Number(r.spend || 0), impresiones: Number(r.impressions || 0), mensajes: Number(acc?.value || 0),
@@ -107,14 +114,14 @@ export function conVeredicto(ads, reglas = REGLAS) {
   });
 }
 
-/** Bikini compartido (Valle+Polanco+Coapa) y campañas "Todas": se reparten en partes iguales. Servicio "Bikini*" = aproximado. */
+/** Reparto igual que el cierre diario: COMPARTIDO en tercios, IMG3 40/40/20 (Coapa/Valle/Polanco), TODAS (Remarketing) 20% a cada una de las 5.
+ *  Las filas repartidas llevan aprox: true (se muestran con asterisco). */
 export function repartir(ads) {
-  return ads.flatMap((a) => {
-    if (a.sucursal === BIKINI_MULTI) return SUC_BIKINI_MULTI.map((s) => ({ ...a, sucursal: s, servicio: "Bikini*", gasto: a.gasto / 3, mensajes: a.mensajes / 3 }));
-    if (a.sucursal === TRES) return SUC_BIKINI_MULTI.map((s) => ({ ...a, sucursal: s, gasto: a.gasto / 3, mensajes: a.mensajes / 3 }));
-    if (a.sucursal === "Todas") return SUCURSALES.map((s) => ({ ...a, sucursal: s, gasto: a.gasto / 5, mensajes: a.mensajes / 5 }));
-    return [a];
-  });
+  const partir = (a, reparto) => reparto.map(([s, f]) => ({ ...a, sucursal: s, gasto: a.gasto * f, mensajes: a.mensajes * f, impresiones: a.impresiones * f, aprox: true }));
+  return ads.flatMap((a) => a.sucursal === COMPARTIDO ? partir(a, CDMX3.map((s) => [s, 1 / 3]))
+    : a.sucursal === IMG3 ? partir(a, [["Coapa", 0.4], ["Valle", 0.4], ["Polanco", 0.2]])
+    : a.sucursal === TODAS ? partir(a, SUCURSALES.map((s) => [s, 1 / 5]))
+    : [a]);
 }
 
 function agrupar(filas, clave, etiqueta) {
@@ -122,7 +129,7 @@ function agrupar(filas, clave, etiqueta) {
   for (const a of filas) {
     const k = clave(a);
     const f = m.get(k) || { ...etiqueta(a), gasto: 0, mensajes: 0, anuncios: 0 };
-    f.gasto += a.gasto; f.mensajes += a.mensajes; f.anuncios += 1;
+    f.gasto += a.gasto; f.mensajes += a.mensajes; f.anuncios += 1; if (a.aprox) f.aprox = true;
     m.set(k, f);
   }
   return [...m.values()]
@@ -168,9 +175,8 @@ export async function mensajesPorHora(cuenta, dia) {
       if (json.error) return { filas: [], error: json.error.message };
       for (const r of json.data || []) {
         const acc = (r.actions || []).find((a) => ACCIONES_MENSAJE.includes(a.action_type));
-        let { sucursal, servicio } = clasificar(r.ad_name, r.adset_name, r.campaign_name);
-        if (cuenta.sucursal) sucursal = cuenta.sucursal;
-        else if (sucursal === "Todas" || sucursal === "Sin asignar") sucursal = TRES;
+        const k = clasificar(r.ad_name, r.adset_name, r.campaign_name);
+        const sucursal = cuenta.sucursal || k.sucursal, servicio = k.servicio;
         crudas.push({ hora: parseInt(r.hourly_stats_aggregated_by_advertiser_time_zone, 10), sucursal, servicio, gasto: Number(r.spend || 0), mensajes: Number(acc?.value || 0), impresiones: 0, anuncio: r.ad_name });
       }
       url = json.paging?.next;
