@@ -14,6 +14,7 @@ const CHIPS = [
   ["sin_ticket", "Paquete sin ticket", sinTicket],
   ["upsell", "💡 Posible upsell", posibleUpsell],
   ["sin_domicilio", "Sin domicilio", (c) => c.lat == null],
+  ["segura", "🛡 Seguras (no hace falta revisarlas)", (c, r) => !c.historica && (c.nivel === "estricto" || r.get(c.id)?.veredicto === "bien")],
   ["revisar", "Tarjeta por revisar", (c) => c.nivel === "revisar"],
   ["rev_pend", "↳ Sin calificar", (c, r) => c.nivel === "revisar" && !r.get(c.id)],
   ["rev_bien", "↳ ✅ Bien", (c, r) => r.get(c.id)?.veredicto === "bien"],

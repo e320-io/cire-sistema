@@ -7687,5 +7687,5 @@ export default function App(){
   }
 
   const hayTarjeta=session&&!mustChange;
-  return <ThemeCtx.Provider value={{light,acc}}>{content}{hayTarjeta&&<EscanerTarjeta onToken={setTokenSello} onHoy={()=>setVerHoy(true)}/>}{hayTarjeta&&verHoy&&<HoyRecepcion session={session} onClose={cerrarHoy}/>}{hayTarjeta&&tokenSello&&<CerrarSesion session={session} token={tokenSello} onClose={cerrarSello}/>}</ThemeCtx.Provider>;
+  return <ThemeCtx.Provider value={{light,acc}}>{content}{hayTarjeta&&<EscanerTarjeta onToken={setTokenSello} onHoy={()=>setVerHoy(true)}/>}{hayTarjeta&&verHoy&&<HoyRecepcion session={session} onClose={cerrarHoy} onCerrarSesion={(t)=>{cerrarHoy();setTokenSello(t);}}/>}{hayTarjeta&&tokenSello&&<CerrarSesion session={session} token={tokenSello} onClose={cerrarSello}/>}</ThemeCtx.Provider>;
 }

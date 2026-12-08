@@ -5,7 +5,7 @@ import { SUCURSALES_NAMES } from "../../lib/constantes.js";
 
 // "Hoy": las citas de hoy del Google Calendar de la sucursal (solo lectura), cada una ligada a su tarjeta para verla en vista previa.
 const NIVEL = { estricto: "🟢", alta: "🟡", revisar: "⚪" };
-export default function HoyRecepcion({ session, onClose }) {
+export default function HoyRecepcion({ session, onClose, onCerrarSesion }) {
   const inicial = session.rol === "sucursal" ? session.nombre : (session.sucursales?.[0] || session.sucursalesPropias?.[0] || SUCURSALES_NAMES[0]);
   const [suc, setSuc] = useState(inicial); const [d, setD] = useState(null); const [err, setErr] = useState(""); const [cargando, setCargando] = useState(false);
   const cargar = async () => { setCargando(true); setErr(""); try { setD(await apiTarjetas("hoy", { sucursal: suc }, { recepcion: true })); } catch (e) { setErr(e.message); setD(null); } setCargando(false); };
@@ -29,6 +29,7 @@ export default function HoyRecepcion({ session, onClose }) {
               <div><b>{c.hora}</b> · {c.titulo} {c.vino ? "✅" : ""}</div>
               {c.clienta ? <a className="btn-blue" style={{ textDecoration: "none", padding: "6px 12px", whiteSpace: "nowrap" }} href={urlPreview(c.clienta.token)} target="_blank" rel="noreferrer">Ver tarjeta</a> : <span style={{ opacity: .6, fontSize: 12 }}>sin tarjeta</span>}
             </div>
+            {c.clienta && onCerrarSesion && <button className="btn-blue" style={{ width: "100%", padding: 10, marginTop: 8 }} onClick={() => onCerrarSesion(c.clienta.token)}>{c.vino ? "Ver / agendar siguiente" : "✅ Cerrar sesión de esta clienta"}</button>}
             {c.clienta && <div style={{ fontSize: 13, opacity: .8, marginTop: 4 }}>{NIVEL[c.clienta.estricta ? "estricto" : c.clienta.nivel]} {c.clienta.resumen || "sin paquete activo"}</div>}
           </div>
         ))}

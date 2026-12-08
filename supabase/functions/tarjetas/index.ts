@@ -77,7 +77,8 @@ const hhmm = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { timeZo
 
 // deno-lint-ignore no-explicit-any
 const AGENDA_CLIENTA = ["Metepec", "Coapa", "Valle", "Polanco", "Oriente"]; // sucursales donde la clienta puede agendar su siguiente sesión (/agendar)
-const PILOTO = ["Metepec"]; // sucursales donde recepción puede cerrar sesiones (escribe ✅ en Calendar)
+const PILOTO = ["Metepec", "Coapa"]; // sucursales donde recepción puede cerrar sesiones (escribe ✅ en Calendar)
+const CAPTURA = ["Coapa"]; // sucursales donde la ficha sale vacía y recepción captura paquete / total / sesión al terminar (tarj_captura, migración 073)
 const INI = "🪪 TARJETA CIRE", FIN = "🪪 FIN";
 const QUITAR = new RegExp(`(?:\\s|<br\\s*/?>|&nbsp;)*${INI}[\\s\\S]*?${FIN}[^\\n<]*`, "i");
 const limpio = (d: string) => d.replace(QUITAR, "").replace(/<\s*(br|\/p|\/div|\/li)\s*\/?>/gi, "\n").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\n{3,}/g, "\n\n").trim();
@@ -279,7 +280,50 @@ async function accion(b: Record<string, any>) {
       });
       // deno-lint-ignore no-explicit-any
       const resumen = ps.filter((p: any) => p.estado === "activo").map((p: any) => ({ nombre: p.nombre, sellos: p.sellos, total: p.total_supuesto ? null : p.total }));
-      return { clienta: { nombre: c.nombre, sucursal: c.sucursal, token: c.token, estricta: c.estricta }, piloto: PILOTO.includes(c.sucursal), dia, citas, paquetes: resumen, abiertas };
+      // Las "seguras" (grupo estricto o ya revisadas como "bien") conservan la wallet calculada; la captura es para las dudosas.
+      // Si ya tiene capturas, sigue en captura para que su wallet no se mezcle.
+      // deno-lint-ignore no-explicit-any
+      const caps: any[] = CAPTURA.includes(c.sucursal) ? await rows(`tarj_captura?select=paquete,total,sesion_n,fecha&clienta_id=eq.${c.id}&order=fecha.desc,creado_en.desc`) : [];
+      const segura = c.estricta || c.nivel === "estricto" || (await rows(`tarj_revision?select=veredicto&tarj_id=eq.${c.id}&veredicto=eq.bien`)).length > 0;
+      const captura = CAPTURA.includes(c.sucursal) && (!segura || caps.length > 0);
+      const vistos = new Set<string>(); const capturados = caps.filter((x) => (vistos.has(x.paquete) ? false : (vistos.add(x.paquete), true)));
+      return { clienta: { nombre: c.nombre, sucursal: c.sucursal, token: c.token, estricta: c.estricta }, piloto: PILOTO.includes(c.sucursal), captura, capturados, dia, citas, segura, paquetes: captura ? [] : resumen, abiertas };
+    }
+
+    case "captura": {
+      // Recepción anota, con la clienta enfrente: paquete, total y cuál sesión fue hoy. Manda sobre el cálculo del Calendar para ese paquete.
+      await staff(b);
+      const { c } = await clientaPorToken(b.token);
+      if (!CAPTURA.includes(c.sucursal)) falla("La captura de paquetes aún no está activa en esta sucursal.");
+      if (b.sucursal !== c.sucursal) falla(`Esta clienta es de ${c.sucursal}. Inicia sesión con esa sucursal.`);
+      const dia = hoyMx();
+      const lista = (Array.isArray(b.paquetes) ? b.paquetes : []).slice(0, 6);
+      if (!lista.length) falla("Elige al menos un paquete.");
+      const usuario = String(b.usuario ?? "").slice(0, 60);
+      const guardados: { nombre: string; sesion: number; total: number | null }[] = [];
+      for (const x of lista) {
+        const nombre = String(x?.nombre ?? "").trim().replace(/\s+/g, " ").slice(0, 60);
+        const sesion = Math.floor(Number(x?.sesion)); const total = x?.total == null || x?.total === "" ? null : Math.floor(Number(x.total));
+        if (!nombre) falla("Falta el nombre del paquete.");
+        if (!Number.isFinite(sesion) || sesion < 1 || sesion > 60) falla(`Revisa la sesión de ${nombre}.`);
+        if (total != null && (!Number.isFinite(total) || total < 1 || total > 60)) falla(`Revisa el total de ${nombre}.`);
+        if (total != null && sesion > total) falla(`${nombre}: la sesión ${sesion} no cabe en un paquete de ${total}.`);
+        const r = await sb("tarj_captura?on_conflict=clienta_id,paquete,fecha", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify({ clienta_id: c.id, paquete: nombre, total, sesion_n: sesion, fecha: dia, usuario }) });
+        if (!r.ok) throw new Error("tarj_captura: " + (await r.text()).slice(0, 200));
+        guardados.push({ nombre, sesion, total });
+      }
+      // La tarjeta se actualiza al momento: se reemplaza cada paquete capturado (mismo criterio que la corrida nocturna)
+      const actuales = await rows(`tarj_paquetes?select=id,orden,nombre,proxima&clienta_id=eq.${c.id}&order=orden`);
+      let orden = actuales.reduce((m, p) => Math.max(m, p.orden), -1) + 1;
+      for (const g of guardados) {
+        const igual = actuales.filter((p) => sinAc(p.nombre) === sinAc(g.nombre));
+        for (const p of igual) await sb(`tarj_paquetes?id=eq.${p.id}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+        const fin = g.total != null && g.sesion >= g.total;
+        const ins = await sb("tarj_paquetes", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ clienta_id: c.id, orden: igual[0]?.orden ?? orden++, nombre: g.nombre, tipo: "captura", mant: false, regalo: false, total: g.total, total_supuesto: false,
+          sellos: g.sesion, estado: fin ? "completo" : "activo", proxima: igual.find((p) => p.proxima)?.proxima ?? null, ultima: dia, confianza: { alta: true, motivos: ["Capturado por recepción"] }, sesiones: [], actualizado_en: new Date().toISOString() }) });
+        if (!ins.ok) throw new Error("tarj_paquetes: " + (await ins.text()).slice(0, 200));
+      }
+      return { ok: true, guardados };
     }
 
     case "cerrar_sesion": {

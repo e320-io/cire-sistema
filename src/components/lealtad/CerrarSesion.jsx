@@ -3,6 +3,7 @@ import { apiTarjetas } from "../../lib/tarjetas.js";
 import { urlPreview } from "../../lib/lealtad.js";
 import { SUCURSALES_NAMES } from "../../lib/constantes.js";
 import SelloRecepcion from "./SelloRecepcion.jsx";
+import CapturaPaquetes, { filasIniciales, errorFilas } from "./CapturaPaquetes.jsx";
 
 // Recepción escanea el QR de la clienta al terminar su sesión: ve la cita de HOY del Google Calendar, marca si se hicieron
 // todas las zonas (o cuáles faltaron) y la sesión queda con ✅ en Calendar. Piloto: solo Metepec. Si el QR es de la tarjeta
@@ -63,9 +64,10 @@ export default function CerrarSesion({ session, token, onClose }) {
   const sucursal = session.rol === "sucursal" ? session.nombre : (d?.clienta?.sucursal || session.sucursales?.[0] || session.sucursalesPropias?.[0] || SUCURSALES_NAMES[0]); const [err, setErr] = useState(""); const [anterior, setAnterior] = useState(false);
   const [siguiente, setSiguiente] = useState(null); const [suelta, setSuelta] = useState(null); const [sel, setSel] = useState({}); const [confirmar, setConfirmar] = useState(null); const [busy, setBusy] = useState(false); const [listo, setListo] = useState(null);
 
+  const [filas, setFilas] = useState(null); const [paqSel, setPaqSel] = useState(""); // captura de paquetes (Coapa)
   const cargar = async () => {
     setErr("");
-    try { setD(await apiTarjetas("sesion_hoy", { token }, { recepcion: true })); }
+    try { const r = await apiTarjetas("sesion_hoy", { token }, { recepcion: true }); setD(r); setFilas((f) => f ?? (r.captura ? filasIniciales(r.capturados) : null)); }
     catch (e) { if (/no encontrada/i.test(e.message)) setAnterior(true); else setErr(e.message); }
   };
   useEffect(() => { cargar(); }, [token]); // eslint-disable-line
@@ -77,15 +79,22 @@ export default function CerrarSesion({ session, token, onClose }) {
   const cerrar = async (c) => {
     setBusy(true); setErr("");
     try {
-      const r = await apiTarjetas("cerrar_sesion", { token, sucursal, eventoId: c.id, faltaron: noHechas(c), paquete: c.sesionesHoy[0]?.paquete }, { recepcion: true });
+      let paquete = c.sesionesHoy[0]?.paquete;
+      if (d.captura) { // primero la captura (paquete, total, sesión de hoy), luego el ✅ en el calendario
+        const e = errorFilas(filas); if (e) throw new Error(e);
+        await apiTarjetas("captura", { token, sucursal, paquetes: filas.map((f) => ({ nombre: f.nombre.trim(), total: f.total, sesion: f.sesion })) }, { recepcion: true });
+        paquete = filas[0].nombre.trim(); setPaqSel(paquete);
+      }
+      const r = await apiTarjetas("cerrar_sesion", { token, sucursal, eventoId: c.id, faltaron: noHechas(c), paquete }, { recepcion: true });
       setListo(r); setConfirmar(null); cargar();
     } catch (e) { setErr(e.message); setConfirmar(null); }
     setBusy(false);
   };
 
+  const paqueteDe = (c) => (d?.captura ? (paqSel || d.capturados?.[0]?.paquete) : c.sesionesHoy[0]?.paquete);
   const dejarAbierta = async (c) => {
     setBusy(true); setErr("");
-    try { await apiTarjetas("cita_abierta", { token, sucursal, paquete: c.sesionesHoy[0]?.paquete }, { recepcion: true }); await cargar(); } catch (e) { setErr(e.message); }
+    try { await apiTarjetas("cita_abierta", { token, sucursal, paquete: paqueteDe(c) }, { recepcion: true }); await cargar(); } catch (e) { setErr(e.message); }
     setBusy(false);
   };
 
@@ -101,6 +110,9 @@ export default function CerrarSesion({ session, token, onClose }) {
           {d.paquetes.map((p, i) => <div key={i} style={{ marginBottom: i < d.paquetes.length - 1 ? 10 : 0 }}><b>{p.nombre}</b> · {p.sellos}{p.total ? ` de ${p.total}` : " sesiones"}<Barra sellos={p.sellos} total={p.total} /></div>)}
           <a href={urlPreview(d.clienta.token)} target="_blank" rel="noreferrer" style={{ fontSize: 12, display: "inline-block", marginTop: 10 }}>Ver tarjeta completa</a>
         </Caja>}
+        {d && d.captura && d.capturados.length > 0 && <Caja>
+          {d.capturados.map((p, i) => <div key={i} style={{ marginBottom: i < d.capturados.length - 1 ? 10 : 0 }}><b>{p.paquete}</b> · {p.sesion_n}{p.total ? ` de ${p.total}` : " sesiones"} <span style={{ fontSize: 12, opacity: .6 }}>(última visita capturada)</span><Barra sellos={p.sesion_n} total={p.total} /></div>)}
+        </Caja>}
         {d && !d.piloto && <Caja>Marcar sesiones desde aquí aún no está activo en {d.clienta.sucursal}. Puedes ver su tarjeta con el enlace de arriba.</Caja>}
         {d && d.piloto && d.citas.length === 0 && <Caja>No hay una cita de hoy en el calendario con el celular de esta clienta.</Caja>}
         {listo && <Caja style={{ background: "rgba(16,185,129,.18)" }}>✅ Sesión marcada en el calendario.{listo.recalculada === false ? " La tarjeta se actualizará en la corrida de la mañana." : " La tarjeta ya se actualizó."}</Caja>}
@@ -113,16 +125,17 @@ export default function CerrarSesion({ session, token, onClose }) {
               {c.sesionesHoy.map((s, i) => <div key={i} style={{ fontSize: 13, marginTop: 4 }}>{s.paquete}{s.n ? ` · sesión ${s.n}` : ""}</div>)}
               {ya ? <div style={{ marginTop: 10 }}>
                 <div style={{ fontWeight: 600 }}>✅ Ya está marcada.{c.cierre?.length ? ` Faltó: ${c.cierre.join(", ")}.` : ""}</div>
-                {siguiente === c.id ? <AgendarSiguiente token={token} sucursal={sucursal} cita={c} paquete={c.sesionesHoy[0]?.paquete} onListo={cargar} />
-                  : suelta === c.id ? <AgendarSiguiente token={token} sucursal={sucursal} cita={c} paquete={c.sesionesHoy[0]?.paquete} zonas={c.cierre} onListo={cargar} />
+                {siguiente === c.id ? <AgendarSiguiente token={token} sucursal={sucursal} cita={c} paquete={paqueteDe(c)} onListo={cargar} />
+                  : suelta === c.id ? <AgendarSiguiente token={token} sucursal={sucursal} cita={c} paquete={paqueteDe(c)} zonas={c.cierre} onListo={cargar} />
                   : <>
                     {c.cierre?.length > 0 && <button className="btn-blue" style={{ width: "100%", padding: 12, marginTop: 10 }} onClick={() => setSuelta(c.id)}>📅 Agendar zona que faltó: {c.cierre.join(", ")}</button>}
                     <button className="btn-blue" style={{ width: "100%", padding: 12, marginTop: 10 }} onClick={() => setSiguiente(c.id)}>📅 Agendar siguiente sesión</button>
-                    {(d.abiertas || []).includes(c.sesionesHoy[0]?.paquete)
-                      ? <div style={{ marginTop: 10, fontSize: 13, opacity: .85 }}>🕓 Cita abierta registrada para {c.sesionesHoy[0]?.paquete}.</div>
+                    {(d.abiertas || []).includes(paqueteDe(c))
+                      ? <div style={{ marginTop: 10, fontSize: 13, opacity: .85 }}>🕓 Cita abierta registrada para {paqueteDe(c)}.</div>
                       : <button className="btn-ghost" style={{ width: "100%", padding: 12, marginTop: 10 }} disabled={busy} onClick={() => dejarAbierta(c)}>🕓 Dejar cita abierta (la clienta agenda después)</button>}
                   </>}
               </div> : <>
+                {d.captura && filas && <CapturaPaquetes filas={filas} setFilas={setFilas} deshabilitado={busy} />}
                 {zonas.length > 0 && <div style={{ margin: "10px 0 4px", fontSize: 13, opacity: .8 }}>Zonas de hoy: desmarca las que NO se hicieron</div>}
                 {zonas.map((z) => (
                   <label key={z} style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 0", fontSize: 15 }}>
@@ -136,7 +149,7 @@ export default function CerrarSesion({ session, token, onClose }) {
                     <button className="btn-blue" style={{ flex: 1 }} onClick={() => cerrar(c)} disabled={busy}>{busy ? "Guardando…" : "Confirmar"}</button>
                   </div>
                 </div> : <button className="btn-blue" style={{ width: "100%", padding: 12, marginTop: 10 }} onClick={() => setConfirmar(c.id)}>
-                  {falt.length ? `✅ Marcar sesión (faltó ${falt.join(", ")})` : "✅ Sesión completa"}
+                  {d.captura ? (falt.length ? `✅ Guardar y cerrar sesión (faltó ${falt.join(", ")})` : "✅ Guardar y cerrar sesión") : falt.length ? `✅ Marcar sesión (faltó ${falt.join(", ")})` : "✅ Sesión completa"}
                 </button>}
               </>}
             </Caja>
