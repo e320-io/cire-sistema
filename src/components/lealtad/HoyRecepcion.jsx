@@ -29,7 +29,7 @@ export default function HoyRecepcion({ session, onClose, onCerrarSesion }) {
               <div><b>{c.hora}</b> · {c.titulo} {c.vino ? "✅" : ""}</div>
               {c.clienta ? <a className="btn-blue" style={{ textDecoration: "none", padding: "6px 12px", whiteSpace: "nowrap" }} href={urlPreview(c.clienta.token)} target="_blank" rel="noreferrer">Ver tarjeta</a> : <span style={{ opacity: .6, fontSize: 12 }}>sin tarjeta</span>}
             </div>
-            {c.clienta && onCerrarSesion && <button className="btn-blue" style={{ width: "100%", padding: 10, marginTop: 8 }} onClick={() => onCerrarSesion(c.clienta.token)}>{c.vino ? "Ver / agendar siguiente" : "✅ Cerrar sesión de esta clienta"}</button>}
+            {c.clienta && onCerrarSesion && <button className="btn-blue" style={{ width: "100%", padding: 10, marginTop: 8 }} onClick={() => onCerrarSesion(c.clienta.token)}>{c.vino ? "Paquete y siguiente sesión" : "✅ Cerrar sesión de esta clienta"}</button>}
             {c.clienta && <div style={{ fontSize: 13, opacity: .8, marginTop: 4 }}>{NIVEL[c.clienta.estricta ? "estricto" : c.clienta.nivel]} {c.clienta.resumen || "sin paquete activo"}</div>}
           </div>
         ))}
