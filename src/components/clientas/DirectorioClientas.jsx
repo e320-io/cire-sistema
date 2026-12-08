@@ -4,6 +4,7 @@ import { Badge, Barra, colorSuc, estilos, estadoDe, fechaCorta, minRestantes, no
 import ComprasLigadas from "./ComprasLigadas.jsx";
 import CompletarCampos from "./CompletarCampos.jsx";
 import TarjetaPreview from "./TarjetaPreview.jsx";
+import RevisionWallet, { cargarRevisiones } from "./RevisionWallet.jsx";
 
 const CHIPS = [
   ["todas", "Todas", () => true],
@@ -14,11 +15,24 @@ const CHIPS = [
   ["upsell", "💡 Posible upsell", posibleUpsell],
   ["sin_domicilio", "Sin domicilio", (c) => c.lat == null],
   ["revisar", "Tarjeta por revisar", (c) => c.nivel === "revisar"],
+  ["rev_pend", "↳ Sin calificar", (c, r) => c.nivel === "revisar" && !r.get(c.id)],
+  ["rev_bien", "↳ ✅ Bien", (c, r) => r.get(c.id)?.veredicto === "bien"],
+  ["rev_mal", "↳ ⚠️ Con error", (c, r) => r.get(c.id)?.veredicto === "mal" && !r.get(c.id).resuelto],
   ["sin_telefono", "Sin teléfono", (c) => !c.historica && !c.telefono],
   ["sin_ficha", "Sin ficha en el sistema", (c) => !c.historica && !c.clienta_id],
   ["antiguas", "Antiguas (fuera del calendario)", (c) => !!c.historica],
 ];
 const POR_PAGINA = 40;
+
+// CSV con todas las wallets revisadas (para trabajar las correcciones)
+function descargarRevisiones(filas, revs) {
+  const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const resumen = (c) => (c.paquetes || []).map((p) => `${p.nombre}${p.mant ? " (mant.)" : ""}: ${p.sellos}${p.total ? "/" + p.total : ""} ${p.estado}`).join(" | ");
+  const rows = [["sucursal", "clienta", "telefono", "veredicto", "motivos", "nota", "revisado_por", "revisado_en", "corregida", "paquetes_en_la_tarjeta", "id"]];
+  for (const c of filas) { const r = revs.get(c.id); if (r) rows.push([c.sucursal_nombre, nombreLimpio(c.nombre), c.telefono, r.veredicto === "bien" ? "bien" : "error", (r.motivos || []).join("; "), r.nota, r.revisado_por, r.revisado_en, r.resuelto ? "si" : "no", resumen(c), c.id]); }
+  const blob = new Blob(["\ufeff" + rows.map((r) => r.map(q).join(",")).join("\n")], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `revision_wallets_${new Date().toISOString().slice(0, 10)}.csv`; a.click(); URL.revokeObjectURL(a.href);
+}
 
 export default function DirectorioClientas({ filas, preset, setPreset, T, light, usuario, onGuardado }) {
   const S = estilos(T, light);
@@ -26,12 +40,16 @@ export default function DirectorioClientas({ filas, preset, setPreset, T, light,
   const [orden, setOrden] = useState({ k: "nombre", dir: 1 });
   const [pag, setPag] = useState(0);
   const [ficha, setFicha] = useState(null);
+  const [revs, setRevs] = useState(() => new Map()); // revisión de wallet por tarj_id (tarj_revision)
+  const [errRev, setErrRev] = useState("");
+  useEffect(() => { cargarRevisiones().then((r) => setRevs(new Map(r.map((x) => [x.tarj_id, x])))).catch((e) => setErrRev(/tarj_revision|schema cache/i.test(e.message || "") ? "Falta aplicar la migración 072_tarj_revision.sql en Supabase (revisión de wallets)." : e.message)); }, []);
+  const guardarRev = (id, fila) => setRevs((m) => new Map(m).set(id, fila));
 
-  const conteos = useMemo(() => Object.fromEntries(CHIPS.map(([k, , f]) => [k, filas.filter(f).length])), [filas]);
+  const conteos = useMemo(() => Object.fromEntries(CHIPS.map(([k, , f]) => [k, filas.filter((c) => f(c, revs)).length])), [filas, revs]);
   const lista = useMemo(() => {
     const f = CHIPS.find(([k]) => k === preset)?.[2] || (() => true);
     const nq = norm(q).trim();
-    const out = filas.filter(f).filter((c) => !nq || norm([c.nombre, c.telefono, c.email, c.colonia, c.alcaldia, ...paqActivos(c).map((p) => p.nombre)].join(" ")).includes(nq));
+    const out = filas.filter((c) => f(c, revs)).filter((c) => !nq || norm([c.nombre, c.telefono, c.email, c.colonia, c.alcaldia, ...paqActivos(c).map((p) => p.nombre)].join(" ")).includes(nq));
     const val = {
       nombre: (c) => norm(nombreLimpio(c.nombre)), sucursal: (c) => c.sucursal_nombre, zona: (c) => norm(zonaDe(c)) || null, correo: (c) => (c.email || "").toLowerCase() || null,
       paquetes: (c) => minRestantes(c), proxima: (c) => c.proxima_cita || null,
@@ -43,7 +61,7 @@ export default function DirectorioClientas({ filas, preset, setPreset, T, light,
       if (B == null) return -1;
       return (typeof A === "number" ? A - B : String(A).localeCompare(String(B), "es")) * orden.dir;
     });
-  }, [filas, preset, q, orden]);
+  }, [filas, preset, q, orden, revs]);
 
   useEffect(() => { setPag(0); }, [preset, q, orden, filas]);
   const pages = Math.max(1, Math.ceil(lista.length / POR_PAGINA));
@@ -64,6 +82,7 @@ export default function DirectorioClientas({ filas, preset, setPreset, T, light,
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="🔍 Buscar por nombre, teléfono o colonia…" style={{ ...S.input, flex: "1 1 260px", maxWidth: 380 }} />
         <span style={{ fontSize: 12, color: T.sub }}><b style={{ color: S.txt }}>{fmtN(lista.length)}</b> clientas</span>
+        {revs.size > 0 && <button style={S.chip(false)} onClick={() => descargarRevisiones(filas, revs)} title="Descarga todas las revisiones de wallets (bien y con error) en CSV">⬇ Descargar revisiones</button>}
       </div>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
         {CHIPS.filter(([k]) => k !== "antiguas" || conteos.antiguas > 0).map(([k, l]) => (
@@ -86,7 +105,7 @@ export default function DirectorioClientas({ filas, preset, setPreset, T, light,
             {lista.slice(pg * POR_PAGINA, (pg + 1) * POR_PAGINA).map((c) => (
               <tr key={c.id} onClick={() => setFicha(c)} style={{ borderTop: `1px solid ${T.div}`, cursor: "pointer" }}
                 onMouseEnter={(e) => (e.currentTarget.style.background = T.hoverBg)} onMouseLeave={(e) => (e.currentTarget.style.background = "")}>
-                <td style={td}><div style={{ fontWeight: 600 }}>{nombreLimpio(c.nombre)}</div><div style={{ fontSize: 11, color: T.faint }}>{c.telefono || "sin teléfono"}</div></td>
+                <td style={td}><div style={{ fontWeight: 600 }}>{nombreLimpio(c.nombre)}{revs.get(c.id) && <span title={revs.get(c.id).veredicto === "bien" ? "Wallet revisada: está bien" : "Wallet revisada: con error" + (revs.get(c.id).resuelto ? " (corregida)" : "")} style={{ marginLeft: 6 }}>{revs.get(c.id).veredicto === "bien" ? "✅" : revs.get(c.id).resuelto ? "🔧" : "⚠️"}</span>}</div><div style={{ fontSize: 11, color: T.faint }}>{c.telefono || "sin teléfono"}</div></td>
                 <td style={{ ...td, color: colorSuc(c.sucursal_nombre, light), fontWeight: 600 }}>{c.sucursal_nombre}</td>
                 <td style={{ ...td, color: zonaDe(c) ? S.txt : T.faint }}>{zonaDe(c) || "—"}</td>
                 <td style={{ ...td, fontSize: 12, color: c.email ? S.txt : T.faint, maxWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={c.email || ""}>{c.email || "—"}</td>
@@ -108,7 +127,9 @@ export default function DirectorioClientas({ filas, preset, setPreset, T, light,
         </div>)}
 
       {aviso && <div style={{ position: "fixed", right: 24, bottom: 24, zIndex: 6000, maxWidth: 380, padding: "12px 16px", borderRadius: 12, fontSize: 13, background: "#10b981", color: "#fff", boxShadow: "0 8px 24px rgba(0,0,0,.25)" }}>✓ {aviso}</div>}
-      {ficha && <Ficha c={ficha} onClose={() => setFicha(null)} T={T} light={light} S={S} />}
+      {errRev && <div style={{ ...S.card, borderLeft: "3px solid #f59e0b", fontSize: 12, padding: "10px 14px" }}>{errRev}</div>}
+      {ficha && <Ficha c={ficha} onClose={() => setFicha(null)} T={T} light={light} S={S} usuario={usuario} rev={revs.get(ficha.id)} onRev={(f) => guardarRev(ficha.id, f)}
+        onSiguiente={(() => { const i = lista.findIndex((x) => x.id === ficha.id); const sig = lista.slice(i + 1).find((x) => !x.historica && !revs.get(x.id)) || lista[i + 1]; return sig ? () => setFicha(sig) : null; })()} />}
     </div>
   );
 }
@@ -133,7 +154,7 @@ function Paquetes({ c, T }) {
 }
 
 // ── Ficha lateral: todo el detalle de una clienta, sin ensuciar la tabla ──
-function Ficha({ c, onClose, T, light, S }) {
+function Ficha({ c, onClose, T, light, S, usuario, rev, onRev, onSiguiente }) {
   useEffect(() => {
     const f = (e) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", f); return () => window.removeEventListener("keydown", f);
@@ -168,6 +189,8 @@ function Ficha({ c, onClose, T, light, S }) {
         {c.email && <div style={{ marginTop: 10, fontSize: 13 }}><a href={`mailto:${c.email}`} style={{ color: "#2721E8", textDecoration: "none" }}>✉ {c.email}</a></div>}
 
         {!c.historica && sec("TARJETA WALLET · VISTA PREVIA", <TarjetaPreview c={c} T={T} />)}
+        {!c.historica && <RevisionWallet c={c} rev={rev} usuario={usuario} onGuardado={onRev} S={S} T={T} />}
+        {!c.historica && onSiguiente && <button style={{ ...S.chip(false), marginTop: 8, width: "100%" }} onClick={onSiguiente}>Siguiente clienta (sin calificar primero) →</button>}
         {sec("DOMICILIO", c.lat != null || c.direccion ? <>
           {fila("Dirección capturada", c.direccion)}
           {fila("Colonia", c.colonia)}{fila("Alcaldía / municipio", c.alcaldia)}{fila("C.P.", c.cp)}
