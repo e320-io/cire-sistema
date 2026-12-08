@@ -267,7 +267,7 @@ async function accion(b: Record<string, any>) {
       const u = new URL(`https://www.googleapis.com/calendar/v3/calendars/${enc(suc.calendar_id)}/events`);
       u.searchParams.set("timeMin", ini.toISOString()); u.searchParams.set("timeMax", fin.toISOString()); u.searchParams.set("singleEvents", "true"); u.searchParams.set("orderBy", "startTime"); u.searchParams.set("maxResults", "250");
       const r = await fetch(u, { headers: { Authorization: `Bearer ${await token()}` } }); const j = await r.json(); if (!r.ok) throw new Error("Google Calendar " + r.status);
-      const ps = (await rows(`tarj_paquetes?select=nombre,estado,sellos,total,total_supuesto,sesiones&clienta_id=eq.${c.id}&order=orden`)).filter(visible);
+      const ps = (await rows(`tarj_paquetes?select=nombre,estado,sellos,total,total_supuesto,sesiones,combo&clienta_id=eq.${c.id}&order=orden`)).filter(visible);
       const cierres = await rows(`tarj_cierres?select=evento_id,faltaron&clienta_id=eq.${c.id}&fecha=eq.${dia}`);
       const abiertas = (await rows(`tarj_abiertas?select=paquete&clienta_id=eq.${c.id}&fecha=eq.${dia}`)).map((x: { paquete: string }) => x.paquete);
       // deno-lint-ignore no-explicit-any
@@ -279,15 +279,34 @@ async function accion(b: Record<string, any>) {
           cierre: cierres.find((x: any) => x.evento_id === e.id)?.faltaron ?? null };
       });
       // deno-lint-ignore no-explicit-any
-      const resumen = ps.filter((p: any) => p.estado === "activo").map((p: any) => ({ nombre: p.nombre, sellos: p.sellos, total: p.total_supuesto ? null : p.total }));
-      // Las "seguras" (grupo estricto o ya revisadas como "bien") conservan la wallet calculada; la captura es para las dudosas.
-      // Si ya tiene capturas, sigue en captura para que su wallet no se mezcle.
+      const resumen = ps.filter((p: any) => p.estado === "activo").map((p: any) => ({ nombre: p.nombre, sellos: p.sellos, total: p.total_supuesto ? null : p.total, incluye: p.combo?.incluye ?? null }));
+      // Coapa: recepción VALIDA la wallet en cada clienta (bien / no está bien). Si no está bien, se borra y se captura lo de hoy.
+      const captura = CAPTURA.includes(c.sucursal);
       // deno-lint-ignore no-explicit-any
-      const caps: any[] = CAPTURA.includes(c.sucursal) ? await rows(`tarj_captura?select=paquete,total,sesion_n,fecha&clienta_id=eq.${c.id}&order=fecha.desc,creado_en.desc`) : [];
-      const segura = c.estricta || c.nivel === "estricto" || (await rows(`tarj_revision?select=veredicto&tarj_id=eq.${c.id}&veredicto=eq.bien`)).length > 0;
-      const captura = CAPTURA.includes(c.sucursal) && (!segura || caps.length > 0);
+      const caps: any[] = captura ? await rows(`tarj_captura?select=paquete,total,sesion_n,fecha&clienta_id=eq.${c.id}&order=fecha.desc,creado_en.desc`) : [];
+      const validacion = captura ? ((await rows(`tarj_revision?select=veredicto,revisado_por,revisado_en&tarj_id=eq.${c.id}`))[0] ?? null) : null;
       const vistos = new Set<string>(); const capturados = caps.filter((x) => (vistos.has(x.paquete) ? false : (vistos.add(x.paquete), true)));
-      return { clienta: { nombre: c.nombre, sucursal: c.sucursal, token: c.token, estricta: c.estricta }, piloto: PILOTO.includes(c.sucursal), captura, capturados, dia, citas, segura, paquetes: captura ? [] : resumen, abiertas };
+      return { clienta: { nombre: c.nombre, sucursal: c.sucursal, token: c.token, estricta: c.estricta }, piloto: PILOTO.includes(c.sucursal), captura, capturados, validacion, dia, citas, paquetes: resumen, abiertas };
+    }
+
+    case "validar_wallet": {
+      // Recepción marca si la wallet calculada está bien o no. "No está bien" = se borra el registro calculado de esa clienta (queda guardado en tarj_revision como snapshot)
+      // y su wallet pasa a armarse solo con lo que recepción capture (sync-tarjetas respeta eso).
+      await staff(b);
+      const { c } = await clientaPorToken(b.token);
+      if (!CAPTURA.includes(c.sucursal)) falla("La validación de wallets aún no está activa en esta sucursal.");
+      if (b.sucursal !== c.sucursal) falla(`Esta clienta es de ${c.sucursal}. Inicia sesión con esa sucursal.`);
+      const veredicto = b.veredicto === "bien" ? "bien" : b.veredicto === "mal" ? "mal" : falla("Veredicto no válido.");
+      const ps = await rows(`tarj_paquetes?select=nombre,estado,sellos,total,mant,combo,proxima,ultima&clienta_id=eq.${c.id}&order=orden`);
+      const fila = { tarj_id: c.id, veredicto, motivos: veredicto === "mal" ? ["Marcada en recepción"] : [], nota: null, snapshot: { nombre: c.nombre, sucursal: c.sucursal, nivel: c.nivel, paquetes: ps },
+        revisado_por: String(b.usuario ?? "").slice(0, 60) || null, revisado_en: new Date().toISOString(), resuelto: false, resuelto_en: null, resuelto_nota: null };
+      const r = await sb("tarj_revision?on_conflict=tarj_id", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(fila) });
+      if (!r.ok) throw new Error("tarj_revision: " + (await r.text()).slice(0, 200));
+      if (veredicto === "mal") {
+        const d = await sb(`tarj_paquetes?clienta_id=eq.${c.id}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+        if (!d.ok) throw new Error("borrar paquetes: " + (await d.text()).slice(0, 200));
+      }
+      return { ok: true, veredicto };
     }
 
     case "captura": {

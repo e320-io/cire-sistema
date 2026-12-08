@@ -74,13 +74,28 @@ export default function CerrarSesion({ session, token, onClose }) {
 
   if (anterior) return <SelloRecepcion session={session} token={token} onClose={onClose} />;
 
-  const zonasDe = (c) => [...new Set(c.sesionesHoy.flatMap((s) => s.zonas))];
+  const modoCaptura = !!(d?.captura && d.validacion?.veredicto === "mal"); // la wallet se marcó "no está bien": se captura lo de hoy
+  const sinValidar = !!(d?.captura && !d.validacion);
+  const validar = async (veredicto) => {
+    setBusy(true); setErr("");
+    try { await apiTarjetas("validar_wallet", { token, sucursal, veredicto }, { recepcion: true }); setFilas(null); await cargar(); } catch (e) { setErr(e.message); }
+    setBusy(false);
+  };
+  // Zonas del paquete (combo): las de la cita de hoy + las que incluye el paquete elegido + las de combos conocidos
+  const COMBOS = { "combo bikini": ["Axilas", "Bikini"] };
+  const norma = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+  const zonasDe = (c) => {
+    const base = c.sesionesHoy.flatMap((s) => s.zonas);
+    if (!modoCaptura || !filas) return [...new Set(base)];
+    const extra = filas.flatMap((f) => [...(COMBOS[norma(f.nombre)] || []), ...((d.paquetes || []).find((p) => norma(p.nombre) === norma(f.nombre))?.incluye || [])]);
+    return [...new Set([...base, ...extra])];
+  };
   const noHechas = (c) => zonasDe(c).filter((z) => sel[c.id + z] === false);
   const cerrar = async (c) => {
     setBusy(true); setErr("");
     try {
       let paquete = c.sesionesHoy[0]?.paquete;
-      if (d.captura) { // primero la captura (paquete, total, sesión de hoy), luego el ✅ en el calendario
+      if (modoCaptura) { // primero la captura (paquete, total, sesión de hoy), luego el ✅ en el calendario
         const e = errorFilas(filas); if (e) throw new Error(e);
         await apiTarjetas("captura", { token, sucursal, paquetes: filas.map((f) => ({ nombre: f.nombre.trim(), total: f.total, sesion: f.sesion })) }, { recepcion: true });
         paquete = filas[0].nombre.trim(); setPaqSel(paquete);
@@ -91,14 +106,17 @@ export default function CerrarSesion({ session, token, onClose }) {
     setBusy(false);
   };
 
-  const paqueteDe = (c) => (d?.captura ? (paqSel || d.capturados?.[0]?.paquete) : c.sesionesHoy[0]?.paquete);
+  const paqueteDe = (c) => (modoCaptura ? (paqSel || d.capturados?.[0]?.paquete) : (c.sesionesHoy[0]?.paquete || d?.paquetes?.[0]?.nombre));
   // Coapa: recepción ya pone el ✅ en el calendario por su cuenta; aquí solo falta capturar el paquete (sin tocar el calendario)
-  const guardarCaptura = async () => {
+  const guardarCaptura = async (c) => {
     setBusy(true); setErr("");
     try {
       const e = errorFilas(filas); if (e) throw new Error(e);
       await apiTarjetas("captura", { token, sucursal, paquetes: filas.map((f) => ({ nombre: f.nombre.trim(), total: f.total, sesion: f.sesion })) }, { recepcion: true });
-      setPaqSel(filas[0].nombre.trim()); await cargar();
+      setPaqSel(filas[0].nombre.trim());
+      const falt = noHechas(c); // zonas del combo que NO se hicieron hoy: se anotan en la cita (FALTÓ) para reagendarlas
+      if (falt.length) await apiTarjetas("cerrar_sesion", { token, sucursal, eventoId: c.id, faltaron: falt, paquete: filas[0].nombre.trim() }, { recepcion: true });
+      await cargar();
     } catch (er) { setErr(er.message); }
     setBusy(false);
   };
@@ -116,27 +134,46 @@ export default function CerrarSesion({ session, token, onClose }) {
           <button className="btn-ghost" onClick={onClose}>Cerrar ✕</button>
         </Caja>
         {err && <Caja style={{ color: "#ff6b6b" }}>{err}</Caja>}
-        {d && d.paquetes.length > 0 && <Caja>
+        {d && !d.captura && d.paquetes.length > 0 && <Caja>
           {d.paquetes.map((p, i) => <div key={i} style={{ marginBottom: i < d.paquetes.length - 1 ? 10 : 0 }}><b>{p.nombre}</b> · {p.sellos}{p.total ? ` de ${p.total}` : " sesiones"}<Barra sellos={p.sellos} total={p.total} /></div>)}
           <a href={urlPreview(d.clienta.token)} target="_blank" rel="noreferrer" style={{ fontSize: 12, display: "inline-block", marginTop: 10 }}>Ver tarjeta completa</a>
         </Caja>}
-        {d && d.captura && d.capturados.length > 0 && <Caja>
+        {d && d.captura && !modoCaptura && <Caja>
+          <div style={{ fontSize: 11, letterSpacing: 2, opacity: .6, marginBottom: 6 }}>WALLET DE LA CLIENTA</div>
+          {d.paquetes.length === 0 ? <div style={{ opacity: .75 }}>Sin paquetes en curso en su wallet.</div>
+            : d.paquetes.map((p, i) => <div key={i} style={{ marginBottom: 10 }}><b>{p.nombre}</b> · {p.sellos}{p.total ? ` de ${p.total}` : " sesiones"}<Barra sellos={p.sellos} total={p.total} /></div>)}
+          {sinValidar ? <>
+            <div style={{ margin: "8px 0", fontWeight: 600 }}>¿Esta wallet está bien?</div>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button className="btn-blue" style={{ flex: 1, padding: 12, background: "#10b981" }} disabled={busy} onClick={() => validar("bien")}>✅ Está bien</button>
+              <button className="btn-ghost" style={{ flex: 1, padding: 12, borderColor: "#ef4444", color: "#ef4444" }} disabled={busy} onClick={() => validar("mal")}>❌ No está bien</button>
+            </div>
+            <div style={{ fontSize: 11, opacity: .6, marginTop: 6 }}>Si no está bien, se borra su registro y capturas lo que está haciendo y en qué sesión va hoy.</div>
+          </> : <div style={{ fontSize: 12, opacity: .7 }}>✅ Wallet validada{d.validacion?.revisado_por ? ` por ${d.validacion.revisado_por}` : ""}. <button className="btn-ghost" style={{ fontSize: 12, padding: "2px 8px" }} disabled={busy} onClick={() => validar("mal")}>Ya no cuadra: corregir</button></div>}
+        </Caja>}
+        {d && modoCaptura && d.capturados.length > 0 && <Caja>
           {d.capturados.map((p, i) => <div key={i} style={{ marginBottom: i < d.capturados.length - 1 ? 10 : 0 }}><b>{p.paquete}</b> · {p.sesion_n}{p.total ? ` de ${p.total}` : " sesiones"} <span style={{ fontSize: 12, opacity: .6 }}>(última visita capturada)</span><Barra sellos={p.sesion_n} total={p.total} /></div>)}
         </Caja>}
         {d && !d.piloto && <Caja>Marcar sesiones desde aquí aún no está activo en {d.clienta.sucursal}. Puedes ver su tarjeta con el enlace de arriba.</Caja>}
-        {d && d.piloto && d.citas.length === 0 && <Caja>No hay una cita de hoy en el calendario con el celular de esta clienta.</Caja>}
+        {d && d.piloto && !sinValidar && d.citas.length === 0 && <Caja>No hay una cita de hoy en el calendario con el celular de esta clienta.</Caja>}
         {listo && <Caja style={{ background: "rgba(16,185,129,.18)" }}>✅ Sesión marcada en el calendario.{listo.recalculada === false ? " La tarjeta se actualizará en la corrida de la mañana." : " La tarjeta ya se actualizó."}</Caja>}
-        {d && d.piloto && d.citas.map((c) => {
+        {d && d.piloto && !sinValidar && d.citas.map((c) => {
           const zonas = zonasDe(c); const falt = noHechas(c); const ya = c.vino;
           return (
             <Caja key={c.id}>
               <div style={{ fontWeight: 700 }}>{c.hora} · {c.titulo}</div>
               {c.descripcion && <div style={{ fontSize: 12, opacity: .7, margin: "4px 0 8px", whiteSpace: "pre-line" }}>{c.descripcion}</div>}
               {c.sesionesHoy.map((s, i) => <div key={i} style={{ fontSize: 13, marginTop: 4 }}>{s.paquete}{s.n ? ` · sesión ${s.n}` : ""}</div>)}
-              {ya && d.captura && !(d.capturados || []).some((x) => x.fecha === d.dia) ? <div style={{ marginTop: 10 }}>
+              {ya && modoCaptura && !(d.capturados || []).some((x) => x.fecha === d.dia) ? <div style={{ marginTop: 10 }}>
                 <div style={{ fontWeight: 600 }}>✅ La sesión ya está marcada en el calendario.</div>
                 {filas && <CapturaPaquetes filas={filas} setFilas={setFilas} deshabilitado={busy} />}
-                <button className="btn-blue" style={{ width: "100%", padding: 12 }} disabled={busy} onClick={guardarCaptura}>{busy ? "Guardando…" : "💾 Guardar paquete y seguir a agendar"}</button>
+                {zonas.length > 0 && <div style={{ margin: "10px 0 4px", fontSize: 13, opacity: .8 }}>Zonas incluidas: desmarca las que NO se hicieron hoy</div>}
+                {zonas.map((z) => (
+                  <label key={z} style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 0", fontSize: 15 }}>
+                    <input type="checkbox" checked={sel[c.id + z] !== false} onChange={(e) => setSel({ ...sel, [c.id + z]: e.target.checked })} /> {z}
+                  </label>
+                ))}
+                <button className="btn-blue" style={{ width: "100%", padding: 12, marginTop: 10 }} disabled={busy} onClick={() => guardarCaptura(c)}>{busy ? "Guardando…" : "💾 Guardar paquete y seguir a agendar"}</button>
               </div> : ya ? <div style={{ marginTop: 10 }}>
                 <div style={{ fontWeight: 600 }}>✅ Ya está marcada.{c.cierre?.length ? ` Faltó: ${c.cierre.join(", ")}.` : ""}</div>
                 {siguiente === c.id ? <AgendarSiguiente token={token} sucursal={sucursal} cita={c} paquete={paqueteDe(c)} onListo={cargar} />
@@ -149,8 +186,8 @@ export default function CerrarSesion({ session, token, onClose }) {
                       : <button className="btn-ghost" style={{ width: "100%", padding: 12, marginTop: 10 }} disabled={busy} onClick={() => dejarAbierta(c)}>🕓 Dejar cita abierta (la clienta agenda después)</button>}
                   </>}
               </div> : <>
-                {d.captura && filas && <CapturaPaquetes filas={filas} setFilas={setFilas} deshabilitado={busy} />}
-                {zonas.length > 0 && <div style={{ margin: "10px 0 4px", fontSize: 13, opacity: .8 }}>Zonas de hoy: desmarca las que NO se hicieron</div>}
+                {modoCaptura && filas && <CapturaPaquetes filas={filas} setFilas={setFilas} deshabilitado={busy} />}
+                {zonas.length > 0 && <div style={{ margin: "10px 0 4px", fontSize: 13, opacity: .8 }}>Zonas incluidas: desmarca las que NO se hicieron hoy</div>}
                 {zonas.map((z) => (
                   <label key={z} style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 0", fontSize: 15 }}>
                     <input type="checkbox" checked={sel[c.id + z] !== false} onChange={(e) => setSel({ ...sel, [c.id + z]: e.target.checked })} /> {z}
@@ -163,7 +200,7 @@ export default function CerrarSesion({ session, token, onClose }) {
                     <button className="btn-blue" style={{ flex: 1 }} onClick={() => cerrar(c)} disabled={busy}>{busy ? "Guardando…" : "Confirmar"}</button>
                   </div>
                 </div> : <button className="btn-blue" style={{ width: "100%", padding: 12, marginTop: 10 }} onClick={() => setConfirmar(c.id)}>
-                  {d.captura ? (falt.length ? `✅ Guardar y cerrar sesión (faltó ${falt.join(", ")})` : "✅ Guardar y cerrar sesión") : falt.length ? `✅ Marcar sesión (faltó ${falt.join(", ")})` : "✅ Sesión completa"}
+                  {modoCaptura ? (falt.length ? `✅ Guardar y cerrar sesión (faltó ${falt.join(", ")})` : "✅ Guardar y cerrar sesión") : falt.length ? `✅ Marcar sesión (faltó ${falt.join(", ")})` : "✅ Sesión completa"}
                 </button>}
               </>}
             </Caja>
