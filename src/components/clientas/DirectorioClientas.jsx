@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { COLORES, fmt, fmtN } from "../../lib/constantes.js";
+import { supabase } from "../../lib/supabase.js";
 import { Badge, Barra, colorSuc, estilos, estadoDe, fechaCorta, minRestantes, nombreLimpio, norm, paqActivos, posibleUpsell, porTerminar, sinTicket, sinTicketP, textoSellos, zonaDe } from "./ui.jsx";
 import ComprasLigadas from "./ComprasLigadas.jsx";
 import CompletarCampos from "./CompletarCampos.jsx";
@@ -35,6 +36,26 @@ function descargarRevisiones(filas, revs) {
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `revision_wallets_${new Date().toISOString().slice(0, 10)}.csv`; a.click(); URL.revokeObjectURL(a.href);
 }
 
+// Datos del expediente en papel (cumpleaños, tickets, promo): viven en la ficha (tabla clientas) y se leen solo para las filas de la página visible.
+const fichaId = (c) => (c.historica ? c.id : c.clienta_id);
+function useExtras(filas) {
+  const [mapa, setMapa] = useState(() => new Map());
+  const clave = filas.map(fichaId).filter(Boolean).join(",");
+  useEffect(() => {
+    const ids = [...new Set(filas.map(fichaId).filter(Boolean))].filter((i) => !mapa.has(i));
+    if (!ids.length) return;
+    let vivo = true;
+    supabase.from("clientas").select("id,fecha_nacimiento,tickets_papel,promo_papel").in("id", ids).then(({ data }) => {
+      if (!vivo || !data) return;
+      setMapa((m) => { const n = new Map(m); ids.forEach((i) => n.set(i, null)); data.forEach((r) => n.set(r.id, r)); return n; });
+    });
+    return () => { vivo = false; };
+  }, [clave]); // eslint-disable-line react-hooks/exhaustive-deps
+  return mapa;
+}
+const cumple = (f) => (f ? new Date(f + "T12:00:00").toLocaleDateString("es-MX", { day: "numeric", month: "short", year: "numeric" }) : "");
+const ticketsTxt = (x) => (x?.tickets_papel?.length ? x.tickets_papel.map((t) => "T-" + t).join(", ") : "");
+
 export default function DirectorioClientas({ filas, preset, setPreset, T, light, usuario, onGuardado }) {
   const S = estilos(T, light);
   const [q, setQ] = useState("");
@@ -67,13 +88,15 @@ export default function DirectorioClientas({ filas, preset, setPreset, T, light,
   useEffect(() => { setPag(0); }, [preset, q, orden, filas]);
   const pages = Math.max(1, Math.ceil(lista.length / POR_PAGINA));
   const pg = Math.min(pag, pages - 1);
+  const visibles = lista.slice(pg * POR_PAGINA, (pg + 1) * POR_PAGINA);
+  const extras = useExtras(visibles);
 
   // Con estos filtros la fila trae campos para completar lo que falta, ahí mismo
   const QUE = { sin_telefono: "telefono", sin_ticket: "ticket", sin_domicilio: "domicilio", sin_ficha: "domicilio" };
   const que = QUE[preset];
   const [aviso, setAviso] = useState("");
   const guardado = async (msg) => { setAviso(msg); setTimeout(() => setAviso(""), 8000); await onGuardado?.(); };
-  const cols = [["nombre", "Clienta"], ["sucursal", "Sucursal"], ["zona", "Zona"], ["correo", "Correo"], ["paquetes", "Paquetes activos y sellos"], ["proxima", "Próxima cita"], [null, "Estado"]];
+  const cols = [["nombre", "Clienta"], ["sucursal", "Sucursal"], ["zona", "Zona"], ["correo", "Correo"], [null, "Cumpleaños"], [null, "Domicilio"], [null, "Tickets"], [null, "Promo"], ["paquetes", "Paquetes activos y sellos"], ["proxima", "Próxima cita"], [null, "Estado"]];
   const colsVista = que ? [...cols, [null, "Completar aquí"]] : cols;
   const th = { padding: "10px 10px", textAlign: "left", fontSize: 11, color: T.sub, fontWeight: 600, whiteSpace: "nowrap", position: "sticky", top: 0, background: T.pageBg, zIndex: 1 };
   const td = { padding: "10px", verticalAlign: "middle" };
@@ -103,13 +126,17 @@ export default function DirectorioClientas({ filas, preset, setPreset, T, light,
             <th key={l} style={{ ...th, cursor: k ? "pointer" : "default" }} onClick={k ? () => setOrden({ k, dir: orden.k === k ? -orden.dir : 1 }) : undefined}>
               {l}{orden.k === k ? (orden.dir > 0 ? " ▲" : " ▼") : ""}</th>))}</tr></thead>
           <tbody>
-            {lista.slice(pg * POR_PAGINA, (pg + 1) * POR_PAGINA).map((c) => (
+            {visibles.map((c) => (
               <tr key={c.id} onClick={() => setFicha(c)} style={{ borderTop: `1px solid ${T.div}`, cursor: "pointer" }}
                 onMouseEnter={(e) => (e.currentTarget.style.background = T.hoverBg)} onMouseLeave={(e) => (e.currentTarget.style.background = "")}>
                 <td style={td}><div style={{ fontWeight: 600 }}>{nombreLimpio(c.nombre)}{revs.get(c.id) && <span title={revs.get(c.id).veredicto === "bien" ? "Wallet revisada: está bien" : "Wallet revisada: con error" + (revs.get(c.id).resuelto ? " (corregida)" : "")} style={{ marginLeft: 6 }}>{revs.get(c.id).veredicto === "bien" ? "✅" : revs.get(c.id).resuelto ? "🔧" : "⚠️"}</span>}</div><div style={{ fontSize: 11, color: T.faint }}>{c.telefono || "sin teléfono"}</div></td>
                 <td style={{ ...td, color: colorSuc(c.sucursal_nombre, light), fontWeight: 600 }}>{c.sucursal_nombre}</td>
                 <td style={{ ...td, color: zonaDe(c) ? S.txt : T.faint }}>{zonaDe(c) || "—"}</td>
                 <td style={{ ...td, fontSize: 12, color: c.email ? S.txt : T.faint, maxWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={c.email || ""}>{c.email || "—"}</td>
+                <td style={{ ...td, fontSize: 12, whiteSpace: "nowrap", color: extras.get(fichaId(c))?.fecha_nacimiento ? S.txt : T.faint }}>{cumple(extras.get(fichaId(c))?.fecha_nacimiento) || "—"}</td>
+                <td style={{ ...td, fontSize: 12, color: c.direccion ? S.txt : T.faint, maxWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={c.direccion || ""}>{c.direccion || "—"}</td>
+                <td style={{ ...td, fontSize: 12, whiteSpace: "nowrap", color: ticketsTxt(extras.get(fichaId(c))) ? S.txt : T.faint }}>{ticketsTxt(extras.get(fichaId(c))) || "—"}</td>
+                <td style={{ ...td, fontSize: 12, color: extras.get(fichaId(c))?.promo_papel ? S.txt : T.faint, maxWidth: 190, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={extras.get(fichaId(c))?.promo_papel || ""}>{extras.get(fichaId(c))?.promo_papel || "—"}</td>
                 <td style={{ ...td, minWidth: 230 }}><Paquetes c={c} T={T} /></td>
                 <td style={td}>{c.proxima_cita ? fechaCorta(c.proxima_cita) : <span style={{ color: T.faint }}>—</span>}</td>
                 <td style={td}><Badge k={estadoDe(c)} /></td>
@@ -156,6 +183,7 @@ function Paquetes({ c, T }) {
 
 // ── Ficha lateral: todo el detalle de una clienta, sin ensuciar la tabla ──
 function Ficha({ c, onClose, T, light, S, usuario, rev, onRev, onSiguiente }) {
+  const ex = useExtras([c]).get(fichaId(c));
   useEffect(() => {
     const f = (e) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", f); return () => window.removeEventListener("keydown", f);
@@ -188,6 +216,7 @@ function Ficha({ c, onClose, T, light, S, usuario, rev, onRev, onSiguiente }) {
           </div>)}
 
         {c.email && <div style={{ marginTop: 10, fontSize: 13 }}><a href={`mailto:${c.email}`} style={{ color: "#2721E8", textDecoration: "none" }}>✉ {c.email}</a></div>}
+        {ex?.fecha_nacimiento && <div style={{ marginTop: 6, fontSize: 13, color: S.txt }}>🎂 {cumple(ex.fecha_nacimiento)}</div>}
 
         {!c.historica && sec("TARJETA WALLET · VISTA PREVIA", <TarjetaPreview c={c} T={T} />)}
         {!c.historica && <RevisionWallet c={c} rev={rev} usuario={usuario} onGuardado={onRev} S={S} T={T} />}
@@ -199,6 +228,7 @@ function Ficha({ c, onClose, T, light, S, usuario, rev, onRev, onSiguiente }) {
         </> : <div style={{ fontSize: 13, color: T.faint }}>Sin domicilio. Hay que pedirle CP o colonia.</div>)}
         {!c.historica && sec("RECIBOS LIGADOS", <ComprasLigadas c={c} T={T} S={S} />)}
         {c.historica && <div style={{ marginTop: 18, fontSize: 12, color: T.faint }}>Clienta del POS que no está en el calendario: no tiene paquetes ni sellos aquí.</div>}
+        {(ticketsTxt(ex) || ex?.promo_papel) && sec("EXPEDIENTE EN PAPEL", <>{fila("Tickets", ticketsTxt(ex))}{fila("Promo", ex?.promo_papel)}</>)}
         {(c.como_nos_conocio || c.fecha_ingreso) && sec("OTROS", <>{fila("Cómo nos conoció", c.como_nos_conocio)}{fila("Fecha de ingreso", c.fecha_ingreso && fechaCorta(c.fecha_ingreso))}</>)}
       </div>
     </div>
