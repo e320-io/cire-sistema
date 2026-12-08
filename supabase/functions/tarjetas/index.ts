@@ -137,6 +137,15 @@ function huecos(cfg: any, evs: any[], durMin: number): Record<string, string[]> 
   }
   return dias;
 }
+// Color de la cita nueva, igual que la agenda del sistema (colorCita): láser sesión 1 = rojo (11), sesión 2+ = azul (7, Peacock);
+// facial / HIFU / corporal conservan el color de la cita de hoy (o el de su tipo si la de hoy no traía color).
+function colorSiguiente(paquete: string, sesion: number, colorHoy?: string) {
+  const n = paquete.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  if (/hifu|lift/.test(n)) return colorHoy ?? "9";
+  if (/facial|skin|despigment/.test(n)) return colorHoy ?? "4";
+  if (/moldeo|cire body|radiofrecuencia|cavi|corporal/.test(n)) return colorHoy ?? "3";
+  return sesion <= 1 ? "11" : "7";
+}
 // Contexto común: cita de hoy de la clienta (para duración y datos), paquete elegido y número de la siguiente sesión.
 // deno-lint-ignore no-explicit-any
 async function contextoSiguiente(b: Record<string, any>) {
@@ -401,7 +410,7 @@ async function accion(b: Record<string, any>) {
       if (x.suelta && !zonasTxt) falla("Indica la zona que falta.");
       const cuerpo = { summary: nombreTel, description: x.suelta ? `DIODO ${zonasTxt}` : `${String(x.p.nombre).toUpperCase()} SESION ${x.siguiente}`,
         start: { dateTime: `${b.fecha}T${b.hora}:00${OFFSET}`, timeZone: TZ }, end: { dateTime: `${ymd(fin)}T${hm(fin)}:00${OFFSET}`, timeZone: TZ },
-        ...(x.ev.colorId ? { colorId: x.ev.colorId } : {}), reminders: { useDefault: false, overrides: [{ method: "popup", minutes: 30 }] },
+        colorId: colorSiguiente(String(x.p.nombre), x.suelta ? 2 : x.siguiente, x.ev.colorId), reminders: { useDefault: false, overrides: [{ method: "popup", minutes: 30 }] },
         extendedProperties: { private: { origen: "recepcion", paquete: String(x.p.nombre).slice(0, 80), sesion: x.suelta ? "suelta" : String(x.siguiente) } } };
       const cr = await fetch(`https://www.googleapis.com/calendar/v3/calendars/${enc(x.suc.calendar_id)}/events?sendUpdates=none`, { method: "POST", headers: { ...x.H, "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
       const nuevo = await cr.json(); if (!cr.ok) { console.error(JSON.stringify(nuevo).slice(0, 300)); falla("No pudimos crear la cita en el calendario. Intenta de nuevo."); }
