@@ -522,7 +522,13 @@ function FichaClienta({clientaId,session,onClose,isAdmin=false}){
             {clienta.telefono&&<span>📱 {clienta.telefono}</span>}
             {clienta.fecha_nacimiento&&<span>🎂 {new Date(clienta.fecha_nacimiento+"T12:00:00").toLocaleDateString("es-MX",{day:"numeric",month:"short",year:"numeric"})}</span>}
             {clienta.como_nos_conocio&&<span>📣 {clienta.como_nos_conocio}</span>}
+            {clienta.email&&<span>✉️ {clienta.email}</span>}
+            {clienta.direccion&&<span>🏠 {clienta.direccion}</span>}
           </div>
+          {(clienta.tickets_papel?.length>0||clienta.promo_papel)&&<div style={{display:"flex",gap:"16px",fontSize:"13px",color:T.muted,flexWrap:"wrap",marginBottom:"4px"}}>
+            {clienta.tickets_papel?.length>0&&<span>🧾 {clienta.tickets_papel.map(t=>"T-"+t).join(", ")}</span>}
+            {clienta.promo_papel&&<span>🏷 {clienta.promo_papel}</span>}
+          </div>}
           <div style={{fontSize:"12px",color:T.sub}}>Desde {new Date(clienta.created_at).toLocaleDateString("es-MX",{month:"short",year:"numeric"})} · {clienta.sucursal_nombre}</div>
         </div>
       </div>
