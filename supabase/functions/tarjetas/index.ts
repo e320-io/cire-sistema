@@ -295,7 +295,13 @@ async function accion(b: Record<string, any>) {
       const caps: any[] = captura ? await rows(`tarj_captura?select=paquete,total,sesion_n,fecha&clienta_id=eq.${c.id}&order=fecha.desc,creado_en.desc`) : [];
       const validacion = captura ? ((await rows(`tarj_revision?select=veredicto,revisado_por,revisado_en&tarj_id=eq.${c.id}`))[0] ?? null) : null;
       const vistos = new Set<string>(); const capturados = caps.filter((x) => (vistos.has(x.paquete) ? false : (vistos.add(x.paquete), true)));
-      return { clienta: { nombre: c.nombre, sucursal: c.sucursal, token: c.token, estricta: c.estricta }, piloto: PILOTO.includes(c.sucursal), captura, capturados, validacion, dia, citas, paquetes: resumen, abiertas };
+      // Combos del catálogo del POS (columna `incluye`): "Combo Playa Brazilian Mujer (8 ses)" → { nombre: "Combo Playa Brazilian", zonas: ["Medias piernas", "Axilas", "Bikini brazilian"] }
+      // deno-lint-ignore no-explicit-any
+      const combos = captura ? (await rows("catalogo?select=nombre,incluye&activo=eq.true&incluye=not.is.null")).map((x: any) => ({
+        nombre: String(x.nombre).replace(/\s*\(\d+\s*ses\)\s*$/i, "").replace(/\s+(mujer|hombre)\s*$/i, "").trim(),
+        zonas: String(x.incluye).replace(/\s+a elegir/gi, "").split(/,\s*|\s+y\s+/).map((z: string) => z.trim()).filter(Boolean).map((z: string) => z[0].toUpperCase() + z.slice(1)),
+      })).filter((x: { zonas: string[] }) => x.zonas.length) : [];
+      return { clienta: { nombre: c.nombre, sucursal: c.sucursal, token: c.token, estricta: c.estricta }, piloto: PILOTO.includes(c.sucursal), captura, capturados, validacion, combos, dia, citas, paquetes: resumen, abiertas };
     }
 
     case "validar_wallet": {
