@@ -92,6 +92,16 @@ export default function CerrarSesion({ session, token, onClose }) {
   };
 
   const paqueteDe = (c) => (d?.captura ? (paqSel || d.capturados?.[0]?.paquete) : c.sesionesHoy[0]?.paquete);
+  // Coapa: recepción ya pone el ✅ en el calendario por su cuenta; aquí solo falta capturar el paquete (sin tocar el calendario)
+  const guardarCaptura = async () => {
+    setBusy(true); setErr("");
+    try {
+      const e = errorFilas(filas); if (e) throw new Error(e);
+      await apiTarjetas("captura", { token, sucursal, paquetes: filas.map((f) => ({ nombre: f.nombre.trim(), total: f.total, sesion: f.sesion })) }, { recepcion: true });
+      setPaqSel(filas[0].nombre.trim()); await cargar();
+    } catch (er) { setErr(er.message); }
+    setBusy(false);
+  };
   const dejarAbierta = async (c) => {
     setBusy(true); setErr("");
     try { await apiTarjetas("cita_abierta", { token, sucursal, paquete: paqueteDe(c) }, { recepcion: true }); await cargar(); } catch (e) { setErr(e.message); }
@@ -123,7 +133,11 @@ export default function CerrarSesion({ session, token, onClose }) {
               <div style={{ fontWeight: 700 }}>{c.hora} · {c.titulo}</div>
               {c.descripcion && <div style={{ fontSize: 12, opacity: .7, margin: "4px 0 8px", whiteSpace: "pre-line" }}>{c.descripcion}</div>}
               {c.sesionesHoy.map((s, i) => <div key={i} style={{ fontSize: 13, marginTop: 4 }}>{s.paquete}{s.n ? ` · sesión ${s.n}` : ""}</div>)}
-              {ya ? <div style={{ marginTop: 10 }}>
+              {ya && d.captura && !(d.capturados || []).some((x) => x.fecha === d.dia) ? <div style={{ marginTop: 10 }}>
+                <div style={{ fontWeight: 600 }}>✅ La sesión ya está marcada en el calendario.</div>
+                {filas && <CapturaPaquetes filas={filas} setFilas={setFilas} deshabilitado={busy} />}
+                <button className="btn-blue" style={{ width: "100%", padding: 12 }} disabled={busy} onClick={guardarCaptura}>{busy ? "Guardando…" : "💾 Guardar paquete y seguir a agendar"}</button>
+              </div> : ya ? <div style={{ marginTop: 10 }}>
                 <div style={{ fontWeight: 600 }}>✅ Ya está marcada.{c.cierre?.length ? ` Faltó: ${c.cierre.join(", ")}.` : ""}</div>
                 {siguiente === c.id ? <AgendarSiguiente token={token} sucursal={sucursal} cita={c} paquete={paqueteDe(c)} onListo={cargar} />
                   : suelta === c.id ? <AgendarSiguiente token={token} sucursal={sucursal} cita={c} paquete={paqueteDe(c)} zonas={c.cierre} onListo={cargar} />
