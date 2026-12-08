@@ -82,12 +82,11 @@ export default function CerrarSesion({ session, token, onClose }) {
     setBusy(false);
   };
   // Zonas del paquete (combo): las de la cita de hoy + las que incluye el paquete elegido + las de combos conocidos
-  const COMBOS = { "combo bikini": ["Axilas", "Bikini"] };
   const norma = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
   const zonasDe = (c) => {
     const base = c.sesionesHoy.flatMap((s) => s.zonas);
     if (!modoCaptura || !filas) return [...new Set(base)];
-    const extra = filas.flatMap((f) => [...(COMBOS[norma(f.nombre)] || []), ...((d.paquetes || []).find((p) => norma(p.nombre) === norma(f.nombre))?.incluye || [])]);
+    const extra = filas.flatMap((f) => [...((d.combos || []).find((x) => norma(x.nombre) === norma(f.nombre))?.zonas || []), ...((d.paquetes || []).find((p) => norma(p.nombre) === norma(f.nombre))?.incluye || [])]);
     return [...new Set([...base, ...extra])];
   };
   const noHechas = (c) => zonasDe(c).filter((z) => sel[c.id + z] === false);
@@ -166,7 +165,7 @@ export default function CerrarSesion({ session, token, onClose }) {
               {c.sesionesHoy.map((s, i) => <div key={i} style={{ fontSize: 13, marginTop: 4 }}>{s.paquete}{s.n ? ` · sesión ${s.n}` : ""}</div>)}
               {ya && modoCaptura && !(d.capturados || []).some((x) => x.fecha === d.dia) ? <div style={{ marginTop: 10 }}>
                 <div style={{ fontWeight: 600 }}>✅ La sesión ya está marcada en el calendario.</div>
-                {filas && <CapturaPaquetes filas={filas} setFilas={setFilas} deshabilitado={busy} />}
+                {filas && <CapturaPaquetes filas={filas} setFilas={setFilas} deshabilitado={busy} combos={d.combos} />}
                 {zonas.length > 0 && <div style={{ margin: "10px 0 4px", fontSize: 13, opacity: .8 }}>Zonas incluidas: desmarca las que NO se hicieron hoy</div>}
                 {zonas.map((z) => (
                   <label key={z} style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 0", fontSize: 15 }}>
@@ -186,7 +185,7 @@ export default function CerrarSesion({ session, token, onClose }) {
                       : <button className="btn-ghost" style={{ width: "100%", padding: 12, marginTop: 10 }} disabled={busy} onClick={() => dejarAbierta(c)}>🕓 Dejar cita abierta (la clienta agenda después)</button>}
                   </>}
               </div> : <>
-                {modoCaptura && filas && <CapturaPaquetes filas={filas} setFilas={setFilas} deshabilitado={busy} />}
+                {modoCaptura && filas && <CapturaPaquetes filas={filas} setFilas={setFilas} deshabilitado={busy} combos={d.combos} />}
                 {zonas.length > 0 && <div style={{ margin: "10px 0 4px", fontSize: 13, opacity: .8 }}>Zonas incluidas: desmarca las que NO se hicieron hoy</div>}
                 {zonas.map((z) => (
                   <label key={z} style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 0", fontSize: 15 }}>

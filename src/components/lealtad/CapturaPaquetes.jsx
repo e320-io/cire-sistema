@@ -12,7 +12,7 @@ const OTRO = "__otro";
 
 // Filas iniciales: lo ya capturado que sigue en curso (sesión + 1) o una fila vacía
 export function filasIniciales(capturados = []) {
-  const f = capturados.filter((x) => x.total == null || x.sesion_n < x.total).map((x) => ({ nombre: x.paquete, otro: !CATALOGO.some(([n]) => n === x.paquete), total: x.total, sesion: x.sesion_n + 1 }));
+  const f = capturados.filter((x) => x.total == null || x.sesion_n < x.total).map((x) => ({ nombre: x.paquete, otro: !CATALOGO.some(([n]) => n === x.paquete) && !/^combo/i.test(x.paquete), total: x.total, sesion: x.sesion_n + 1 }));
   return f.length ? f : [{ nombre: "", otro: false, total: 8, sesion: 1 }];
 }
 // null = todo bien; texto = qué falta
@@ -25,7 +25,9 @@ export function errorFilas(filas) {
   return null;
 }
 
-export default function CapturaPaquetes({ filas, setFilas, deshabilitado }) {
+export default function CapturaPaquetes({ filas, setFilas, deshabilitado, combos = [] }) {
+  // Los combos salen del catálogo del POS (con su variante de bikini); los demás paquetes, de la lista fija
+  const opciones = [...CATALOGO.filter(([n]) => !/^combo/i.test(n)).map(([n, t]) => [n, t]), ...combos.map((c) => [c.nombre, 8])];
   const set = (i, c) => setFilas(filas.map((f, j) => (j === i ? { ...f, ...c } : f)));
   const lbl = { fontSize: 11, opacity: .65, marginBottom: 2 };
   return (
@@ -35,9 +37,9 @@ export default function CapturaPaquetes({ filas, setFilas, deshabilitado }) {
         <div key={i} style={{ padding: 10, marginBottom: 8, borderRadius: 10, background: "rgba(128,128,128,.12)" }}>
           <div style={lbl}>Paquete</div>
           <select className="inp" disabled={deshabilitado} value={f.otro ? OTRO : f.nombre}
-            onChange={(e) => { const v = e.target.value; if (v === OTRO) return set(i, { otro: true, nombre: "" }); const cat = CATALOGO.find(([n]) => n === v); set(i, { otro: false, nombre: v, ...(cat ? { total: cat[1] } : {}) }); }}>
+            onChange={(e) => { const v = e.target.value; if (v === OTRO) return set(i, { otro: true, nombre: "" }); const cat = opciones.find(([n]) => n === v); set(i, { otro: false, nombre: v, ...(cat ? { total: cat[1] } : {}) }); }}>
             <option value="">Elegir…</option>
-            {CATALOGO.map(([n]) => <option key={n} value={n}>{n}</option>)}
+            {opciones.map(([n]) => <option key={n} value={n}>{n}</option>)}
             <option value={OTRO}>Otro…</option>
           </select>
           {f.otro && <input className="inp" disabled={deshabilitado} style={{ marginTop: 6 }} placeholder="Nombre del paquete" value={f.nombre} onChange={(e) => set(i, { nombre: e.target.value })} />}
