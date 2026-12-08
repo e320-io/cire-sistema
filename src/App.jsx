@@ -21,6 +21,7 @@ import MensajesDiarios from "./components/finanzas/MensajesDiarios.jsx";
 import VentasDiaMes from "./components/finanzas/VentasDiaMes.jsx";
 import ServicioPorAnio from "./components/finanzas/ServicioPorAnio.jsx";
 import ClientasTab from "./components/clientas/ClientasTab.jsx";
+import AnunciosTab from "./components/anuncios/AnunciosTab.jsx";
 import { leerMeta, esRemarketing, repartoRemarketing } from "./lib/metaCuentas.js";
 import RendimientoMeta from "./components/meta/RendimientoMeta.jsx";
 import RegistrarVentaRecepcion from "./components/meta/RegistrarVentaRecepcion.jsx";
@@ -6389,7 +6390,7 @@ function Dashboard({session=null,onLogout,sucursalesFiltro=null,sucursalesPropia
   const esSocia=!!sucursalesFiltro&&!sucursalesPropias;
   const esAdmin=!sucursalesFiltro&&!sucursalesPropias;
   const esDuenaGeneral=!!sucursalesPropias;
-  const tabsBase=(esSocia?["resumen","sucursales","servicios","meta","finanzas","clientas","opiniones","espera","preventa","bot"]:esAdmin?["resumen","sucursales","servicios","meta","pos","catalogo","finanzas","clientas","opiniones","espera","importar","reparar","analitica","usuarios","preventa","bot"]:["resumen","sucursales","servicios","meta","pos","catalogo","finanzas","clientas","opiniones","espera","preventa","bot"]).filter(t=>!(t==="bot"&&session?.noBot)).filter(t=>!(t==="catalogo"&&!puedeEditarCatalogo(session)));
+  const tabsBase=(esSocia?["resumen","sucursales","servicios","meta","anuncios","finanzas","clientas","opiniones","espera","preventa","bot"]:esAdmin?["resumen","sucursales","servicios","meta","anuncios","pos","catalogo","finanzas","clientas","opiniones","espera","importar","reparar","analitica","usuarios","preventa","bot"]:["resumen","sucursales","servicios","meta","pos","catalogo","finanzas","clientas","opiniones","espera","preventa","bot"]).filter(t=>!(t==="bot"&&session?.noBot)).filter(t=>!(t==="catalogo"&&!puedeEditarCatalogo(session)));
   const TABS_DASH=esSocia&&session?.tabsExtra?[...tabsBase,...session.tabsExtra.filter(t=>t!=="zettle"&&!tabsBase.includes(t))]:tabsBase;
   const USUARIOS_DASH=filtro?USUARIOS.filter(u=>u.rol==="sucursal"&&filtro.includes(u.nombre)):USUARIOS.filter(u=>u.rol==="sucursal");
 
@@ -6509,7 +6510,7 @@ function Dashboard({session=null,onLogout,sucursalesFiltro=null,sucursalesPropia
         </div>
         {/* Fila 2: tabs */}
         <div style={{padding:"0 24px",display:"flex",borderTop:`1px solid ${light?"rgba(0,0,0,0.05)":"rgba(255,255,255,0.04)"}`,overflowX:"auto",scrollbarWidth:"none",msOverflowStyle:"none"}}>
-          {TABS_DASH.map(t=>{const labels={resumen:["📊","Resumen"],sucursales:["🏪","Sucursales"],servicios:["🪒","Servicios"],meta:["📣","Meta Ads"],pos:["🖥","POS"],catalogo:["🏷","Catálogo"],finanzas:["💰","Finanzas"],clientas:["🗺","Clientas"],opiniones:["⭐","Opiniones"],espera:["⏳","Espera"],importar:["📥","Importar"],reparar:["🔧","Reparar"],analitica:["🔬","Analítica"],usuarios:["🔑","Usuarios"],preventa:["🔥","Preventa"],bot:["💬","Bot WhatsApp"]};const[ico,lbl]=labels[t]||["",t];return<div key={t} className={`tab-dash${tab===t?" active":""}`} style={{borderBottomColor:tab===t?"#2721E8":"transparent",fontSize:"12px",padding:"10px 16px"}} onClick={()=>setTab(t)}><span style={{fontSize:"13px"}}>{ico}</span><span>{lbl}</span></div>;})}
+          {TABS_DASH.map(t=>{const labels={resumen:["📊","Resumen"],sucursales:["🏪","Sucursales"],servicios:["🪒","Servicios"],meta:["📣","Meta Ads"],anuncios:["🎯","Anuncios"],pos:["🖥","POS"],catalogo:["🏷","Catálogo"],finanzas:["💰","Finanzas"],clientas:["🗺","Clientas"],opiniones:["⭐","Opiniones"],espera:["⏳","Espera"],importar:["📥","Importar"],reparar:["🔧","Reparar"],analitica:["🔬","Analítica"],usuarios:["🔑","Usuarios"],preventa:["🔥","Preventa"],bot:["💬","Bot WhatsApp"]};const[ico,lbl]=labels[t]||["",t];return<div key={t} className={`tab-dash${tab===t?" active":""}`} style={{borderBottomColor:tab===t?"#2721E8":"transparent",fontSize:"12px",padding:"10px 16px"}} onClick={()=>setTab(t)}><span style={{fontSize:"13px"}}>{ico}</span><span>{lbl}</span></div>;})}
         </div>
       </div>
 
@@ -6923,6 +6924,9 @@ function Dashboard({session=null,onLogout,sucursalesFiltro=null,sucursalesPropia
         {tab==="pos"&&<div style={{display:"flex",flexDirection:"column",gap:"16px"}}><div style={{fontSize:"11px",letterSpacing:"2px",color:T.sub}}>SELECCIONA SUCURSAL</div><div style={{display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:"14px"}}>{USUARIOS_DASH.map(s=><div key={s.id} className="glass" style={{padding:"24px 20px",cursor:"pointer",borderColor:`${s.color}44`,textAlign:"center"}} onClick={()=>setPosSuc(s)} onMouseEnter={e=>e.currentTarget.style.borderColor=s.color} onMouseLeave={e=>e.currentTarget.style.borderColor=`${s.color}44`}><div style={{width:"40px",height:"40px",borderRadius:"12px",background:`${s.color}22`,border:`1px solid ${s.color}44`,margin:"0 auto 12px",display:"flex",alignItems:"center",justifyContent:"center",fontSize:"18px"}}>🖥</div><div style={{fontSize:"15px",fontWeight:700,marginBottom:"4px"}}>{s.nombre}</div><div style={{fontSize:"11px",color:T.sub}}>Ver POS →</div></div>)}</div></div>}
 
         {/* ═══ CLIENTAS (mapa, lista, zonas y ventas ligadas) ═══ */}
+        {/* ═══ ANUNCIOS (qué creativos traen clientas y ventas) ═══ */}
+        {tab==="anuncios"&&<AnunciosTab/>}
+
         {tab==="clientas"&&<ClientasTab sucNames={sucNames} usuario={session?.usuario}/>}
 
         {/* ═══ FINANZAS ═══ */}
