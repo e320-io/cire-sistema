@@ -104,15 +104,20 @@ Deno.serve(async (req) => {
             // Lo que recepción capturó (tarj_captura, 073) manda sobre el cálculo del Calendar para ese paquete: mismo nombre = se reemplaza (conserva la próxima cita); otro nombre = se agrega.
             const caps = ids.length ? await sb(`tarj_captura?select=clienta_id,paquete,total,sesion_n,fecha&clienta_id=in.(${ids.join(",")})&order=fecha.desc,creado_en.desc`).then((r) => r.json()) : [];
             if (!Array.isArray(caps)) throw new Error("tarj_captura: " + JSON.stringify(caps).slice(0, 200));
+            // Wallets que recepción marcó "no está bien": el cálculo del Calendar se descarta y solo queda lo capturado (conserva la próxima cita del paquete del mismo nombre)
+            const malas = ids.length ? await sb(`tarj_revision?select=tarj_id&veredicto=eq.mal&resuelto=eq.false&tarj_id=in.(${ids.join(",")})`).then((r) => r.json()) : [];
+            if (!Array.isArray(malas)) throw new Error("tarj_revision: " + JSON.stringify(malas).slice(0, 200));
+            const malasSet = new Set(malas.map((x: { tarj_id: string }) => x.tarj_id));
             const norm = (t: string) => String(t ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
             const aplicar = (c: (typeof lote)[number]) => {
               const id = idPorClave.get(c.tel || "N:" + c.nombre); const vistos = new Set<string>();
               const mias = caps.filter((x: { clienta_id: string; paquete: string }) => x.clienta_id === id && (vistos.has(norm(x.paquete)) ? false : (vistos.add(norm(x.paquete)), true)));
               // deno-lint-ignore no-explicit-any
-              const ps: any[] = c.paquetes.map((p) => ({ ...p }));
+              const mala = malasSet.has(id as string);
+              const ps: any[] = mala ? [] : c.paquetes.map((p) => ({ ...p }));
               for (const k of mias) {
-                const i = ps.findIndex((p) => norm(p.nombre) === norm(k.paquete)); const fin = k.total != null && k.sesion_n >= k.total;
-                const base = i >= 0 ? ps[i] : { nombre: k.paquete, tipo: "captura", combo: null, mant: false, regalo: false, proxima: null, ticket: null, leyendas: null, notas: null, variantes: null, porConfirmar: null };
+                const i = ps.findIndex((p) => norm(p.nombre) === norm(k.paquete)); const calc = c.paquetes.find((p) => norm(p.nombre) === norm(k.paquete)); const fin = k.total != null && k.sesion_n >= k.total;
+                const base = i >= 0 ? ps[i] : { nombre: k.paquete, tipo: "captura", combo: null, mant: false, regalo: false, proxima: mala ? calc?.proxima ?? null : null, ticket: null, leyendas: null, notas: null, variantes: null, porConfirmar: null };
                 const nuevo = { ...base, total: k.total, totalSupuesto: false, sellos: k.sesion_n, estado: fin ? "completo" : "activo", ultima: base.ultima && String(base.ultima) > k.fecha ? base.ultima : k.fecha,
                   confianza: { alta: true, motivos: ["Capturado por recepción"] }, sesiones: [], porConfirmar: null };
                 if (i >= 0) ps[i] = nuevo; else ps.push(nuevo);
