@@ -1,8 +1,12 @@
+import { useEffect, useState } from "react";
+import { cargarRevisiones } from "./RevisionWallet.jsx";
 import { COLORES, fmtN } from "../../lib/constantes.js";
 import { Barra, colorSuc, estilos, estadoDe, pct, porTerminar, sinTicket } from "./ui.jsx";
 
 export default function ResumenClientas({ filas, suc, sucNames, T, light, irALista }) {
   const S = estilos(T, light);
+  const [malBien, setMalBien] = useState(() => new Set()); // tarjetas que recepción ya marcó "Está bien" (salen de "por revisar")
+  useEffect(() => { cargarRevisiones().then((r) => setMalBien(new Set(r.filter((x) => x.veredicto === "bien").map((x) => x.tarj_id)))).catch(() => {}); }, []);
   // Con el interruptor "Todas" prendido, `filas` trae también las clientas antiguas del POS (marcadas historica). Todo lo que depende del calendario
   // (paquetes, citas, tarjeta, teléfono del calendario) se cuenta solo con las del calendario; el domicilio se cuenta con todas.
   const cal = filas.filter((c) => !c.historica);
@@ -34,7 +38,7 @@ export default function ResumenClientas({ filas, suc, sucNames, T, light, irALis
     ["Sin ficha en el sistema", cal.filter((c) => !c.clienta_id).length, "Están en el calendario, pero no hay una ficha con su celular en el sistema (POS): nunca se registraron ahí, el celular del calendario es distinto al de su ficha, o su ficha está en otra sucursal.", "sin_ficha"],
     ["Paquete sin ticket", cal.filter(sinTicket).length, "Alguno de sus paquetes activos no tiene un recibo de Zettle ligado: ni en los eventos de sus sesiones, ni en el concepto de sus recibos, ni en el POS. Revisa su ficha.", "sin_ticket"],
     ["Sin domicilio", sinPunto.length, `${fmtN(sinDireccion)} no tienen dirección escrita y ${fmtN(porCorregir)} la tienen pero incompleta o con errores, así que el mapa no la ubicó. Se completan o corrigen con «Completar aquí» en la lista.`, "sin_domicilio"],
-    ["Tarjeta por revisar", cal.filter((c) => c.nivel === "revisar").length, "El cálculo de sus sellos tiene baja confianza: conviene que recepción lo confirme.", "revisar"],
+    ["Tarjeta por revisar", cal.filter((c) => c.nivel === "revisar" && !malBien.has(c.id)).length, "El cálculo de sus sellos tiene baja confianza: conviene que recepción lo confirme.", "revisar"],
   ];
 
   return (

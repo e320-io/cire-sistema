@@ -16,7 +16,7 @@ const CHIPS = [
   ["upsell", "💡 Posible upsell", posibleUpsell],
   ["sin_domicilio", "Sin domicilio", (c) => c.lat == null],
   ["segura", "🛡 Seguras (no hace falta revisarlas)", (c, r) => !c.historica && (c.nivel === "estricto" || r.get(c.id)?.veredicto === "bien")],
-  ["revisar", "Tarjeta por revisar", (c) => c.nivel === "revisar"],
+  ["revisar", "Tarjeta por revisar", (c, r) => c.nivel === "revisar" && r.get(c.id)?.veredicto !== "bien"], // las que recepción ya marcó "Está bien" salen de la lista
   ["rev_pend", "↳ Sin calificar", (c, r) => c.nivel === "revisar" && !r.get(c.id)],
   ["rev_bien", "↳ ✅ Bien", (c, r) => r.get(c.id)?.veredicto === "bien"],
   ["rev_mal", "↳ ⚠️ Con error", (c, r) => r.get(c.id)?.veredicto === "mal" && !r.get(c.id).resuelto],
