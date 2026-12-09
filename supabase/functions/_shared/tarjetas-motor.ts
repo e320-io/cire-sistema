@@ -62,8 +62,22 @@ return { armarPool, resolver, decidir, toks };
 })();
 
 // Clientas con citas RECIENTES sin ligar cuyo mejor candidato se les parece (≥0.85): su tarjeta puede estar incompleta -> no es del grupo estricto.
+// ---- Reglas de captura SOLO de Metepec (revisión con recepción, dic-2026) ----
+// 1) una VALORACIÓN no es sesión ni paquete; 2) "1 DE 12 SESIONES" es la sesión 1 de 12; 3) "DESPIGMENTANTE 3 SESIONES Y 8 DE LÁSER AXILAS" (descripción de la compra, antes de la línea de sesión) no es una sesión;
+// 4) lo que va después de PAGO / COMPRO / ANTICIPO en la misma línea que una sesión es nota de cobro, no sesiones.
+const MZ = "[A-ZÁÉÍÓÚÑ]+";
+function limpiarMetepec(e) {
+  let d = String(e.d ?? "");
+  if (/VALORACI[OÓ]N/i.test(d) && !/SESI[OÓ]N\s*\d/i.test(d)) return null;
+  d = d.replace(/(\d{1,2})\s+DE\s+(\d{1,2})\s+SESIONES/gi, "SESION $1 DE $2");
+  d = d.replace(new RegExp(MZ + "\\s+\\d{1,2}\\s+SESIONES(?:\\s+Y\\s+\\d{1,2}\\s+DE\\s+L[AÁ]SER\\s+" + MZ + ")?\\s+(?=" + MZ + "\\s+SESI[OÓ]N\\s*\\d)", "gi"), "");
+  d = d.replace(/(SESI[OÓ]N\s*\d+(?:\s*DE\s*\d+)?[^\n]*?)\s+\b(?:PAGO|ANTICIPO|COMPRO(?!\s+MANTENIMIENTO))\b[^\n]*/gi, "$1");
+  return d === e.d ? e : { ...e, d };
+}
 export function armarTarjetas({ sucursal, eventos, tickets = [], clientasSis = [], paquetesSis = [], ahoraMs, hoy }) {
   const ahora = ahoraMs ?? Date.now();
+  const MET = sucursal === "Metepec"; let valoraciones = 0;
+  if (MET) { const n0 = eventos.length; eventos = eventos.map(limpiarMetepec).filter(Boolean); valoraciones = n0 - eventos.length; }
   const HOY = hoy ?? new Date(ahora).toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" });
   // ---- 1) enlace por nombre de las citas sin celular ----
   const evC = eventos.map((e, i) => ({ e, i, r: clasificar(e) }));
@@ -179,6 +193,13 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
   // ---- 3) paquetes por clienta ----
 
   const ev = eventos;
+  // Metepec: un mismo celular a veces es de dos personas (mamá/hija: Andrea Romero y Flor Camacho). Se separan por nombre; la persona con la cita más antigua conserva la clave = celular.
+  const gruposTel = new Map();
+  if (MET) { const porTel = new Map(); for (const x of evC) if (x.r.tel && x.r.sesiones.length) porTel.set(x.r.tel, [...(porTel.get(x.r.tel) ?? []), { f: x.e.ini, t: new Set(Enlace.toks(x.r.nombre).filter((w) => w.length > 2)) }]);
+    for (const [tel, L] of porTel) { L.sort((a, b) => a.f.localeCompare(b.f)); const gs = []; for (const x of L) { const g = gs.find((g) => [...x.t].some((w) => g.t.has(w))); if (g) x.t.forEach((w) => g.t.add(w)); else gs.push({ t: new Set(x.t), id: [...x.t].sort()[0] ?? "x" }); }
+      for (let i = 0; i < gs.length; i++) for (let j = i + 1; j < gs.length; j++) if ([...gs[j].t].some((w) => gs[i].t.has(w))) { gs[i].t = new Set([...gs[i].t, ...gs[j].t]); gs.splice(j, 1); j = i; }
+      if (gs.length > 1) gruposTel.set(tel, gs); } }
+  const claveTelMet = (tel, nombre) => { const gs = gruposTel.get(tel); if (!gs) return tel; const t = Enlace.toks(nombre).filter((w) => w.length > 2); const i = gs.findIndex((g) => t.some((w) => g.t.has(w))); return i <= 0 ? tel : tel + "|" + gs[i].id; };
   const TICKETS = ticketsDe(sucursal);
   const C = new Map(), UPx = (x) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
   const compraMant = new Map(); // tel -> {fecha, tk}  ("COMPRO MANTENIMIENTO DE AXILAS GLUTEOS Y BIKINI ...")
@@ -186,7 +207,7 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
   // Metepec: el equipo casi no pone ✅/❌; cuando la clienta agenda y no viene (pierde la sesión) cambian el evento a AMARILLO (colorId 5).
   // Amarillo = sesión perdida = CUENTA como usada, salvo que la hayan reagendado: otro evento de la misma clienta en los siguientes 15 días cuya descripción sea de la misma sesión/zona.
   const AMARILLO = sucursal === "Metepec" ? "5" : null; const porClave = new Map(); const claveEv = (e, r) => { const lk = r.categoria === "cita_sin_celular" ? linkDe.get(e.id) : null; const tel = lk && lk.tier !== "C" ? lk.tel : r.tel; return tel || "N:" + r.nombre.toUpperCase(); };
-  const estAmarillo = { total: 0, perdidas: 0, reagendadas: 0 };
+  const estAmarillo = { total: 0, perdidas: 0, reagendadas: 0, conOtraCita15d: 0, conOtraCita15dDistintoN: 0, sinClave: 0 };
   if (AMARILLO) for (const e of ev) { const r = clasificar(e); if (!r.sesiones.length || !["sesion", "cita_sin_celular"].includes(r.categoria)) continue; const k = claveEv(e, r); porClave.set(k, [...(porClave.get(k) ?? []), { id: e.id, fecha: e.ini.slice(0, 10), ini: e.ini, r }]); }
   const reagendadoCerca = (e, r) => { const f = e.ini.slice(0, 10); const nY = r.sesiones.map((s) => s.n).filter((n) => n != null); const zY = new Set(r.sesiones.flatMap((s) => [...tokens(s.zona)])); // número y zonas de la cita amarilla
     return (porClave.get(claveEv(e, r)) ?? []).some((o) => { if (o.id === e.id || o.fecha <= f || dd(o.fecha, f) > 15) return false;
@@ -195,15 +216,22 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
       return mismaZona && mismoN; }); };
   for (const e of ev) {
     const r = clasificar(e); if (!r.sesiones.length || !["sesion", "cita_sin_celular"].includes(r.categoria)) continue;
-    let perdida = false; if (AMARILLO && e.c === AMARILLO && Date.parse(e.ini) <= ahora) { estAmarillo.total++; if (reagendadoCerca(e, r)) { estAmarillo.reagendadas++; continue; } estAmarillo.perdidas++; perdida = true; } // reagendada: no se cuenta, manda el evento nuevo
+    let perdida = false;
+    if (AMARILLO && e.c === AMARILLO && Date.parse(e.ini) <= ahora) { // reagendada: no se cuenta, manda el evento nuevo
+      estAmarillo.total++; const f0 = e.ini.slice(0, 10);
+      if ((porClave.get(claveEv(e, r)) ?? []).some((o) => o.id !== e.id && o.fecha > f0 && dd(o.fecha, f0) <= 15)) estAmarillo.conOtraCita15d++;
+      if (reagendadoCerca(e, r)) { estAmarillo.reagendadas++; continue; }
+      estAmarillo.perdidas++; perdida = true;
+    }
     const lk = r.categoria === "cita_sin_celular" ? linkDe.get(e.id) : null; let tel = r.tel, ligada = null; if (lk && lk.tier !== "C") { tel = lk.tel; ligada = lk.tier; }
     const nombre = r.nombre.replace(/^\d{1,2}\s?(ta|ra|da|va|ma|er|a|o|°)?(?=\p{L})/iu, "").replace(/[-\s]+$/, "").trim();
-    const key = tel || "N:" + nombre.toUpperCase(); const c = C.get(key) ?? { key, tel, nombre, titulos: [], gs: new Map() }; C.set(key, c);
+    const key = tel ? (MET ? claveTelMet(tel, nombre) : tel) : "N:" + nombre.toUpperCase(); const c = C.get(key) ?? { key, tel, nombre, titulos: [], gs: new Map() }; C.set(key, c);
     c.titulos.push({ f: e.ini.slice(0, 10), t: e.t.replace(/[‎‏‪-‮]/g, "") });
     const fecha = e.ini.slice(0, 10), fut = Date.parse(e.ini) > ahora;
     const nMant = new Set(r.sesiones.filter((s) => s.mant && s.n != null).map((s) => s.n)); const cm = tel ? compraMant.get(tel) : null;
+    const zMant = MET ? r.sesiones.filter((s) => s.mant && s.n != null).map((s) => tokens(s.zona)) : [];
     for (const s of r.sesiones) {
-      if (s.n != null && nMant.has(s.n)) s.mant = true;                                   // mismo evento y misma sesión que una línea de mantenimiento
+      if (s.n != null && nMant.has(s.n) && (!MET || zMant.some((t) => [...tokens(s.zona)].some((w) => t.has(w))))) s.mant = true;  // mismo evento y misma sesión que una línea de mantenimiento (Metepec: solo si es la MISMA zona; si no, un Brazilian de 8 comprado ese día se vuelve mantenimiento)
       if (cm && fecha >= cm.fecha && s.n != null && s.n <= 4 && sub(new Set([...tokens(s.zona)].filter((x) => x !== "COMBO")), cm.tk) && tokens(s.zona).size) s.mant = true; // posterior a "COMPRO MANTENIMIENTO"
       const gk = s.zona + (s.mant ? "|M" : "");
       const g = c.gs.get(gk) ?? { zonas: new Set([s.zona]), ev: [], laser: false, mant: false, total: null, tk: tokens(s.zona) }; c.gs.set(gk, g);
@@ -214,6 +242,7 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
   }
   const salida = [];
   for (const c of C.values()) {
+    c.clave = c.key.startsWith("N:") ? "N:" + c.nombre : c.key;
     const sinZona = []; const grupos = [...c.gs.values()].flatMap(partirCiclos).filter((g) => { if ([...g.zonas].every((z) => z === "SIN ZONA")) { sinZona.push(...g.ev.map((x) => ({ fecha: x.fecha, n: x.n }))); return false; } return true; });
     const paquetes = fusionar(grupos).filter((g) => !g.ev.every((e) => e.no && !e.fut)).map((g) => {
       // 1) una sesión por día
@@ -224,6 +253,8 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
       const iPrimera = dias.findIndex((d) => d.n != null);
       if (iPrimera > 0) { const k = iPrimera, firstN = dias[iPrimera].n; if (firstN - 1 >= k) for (let i = 0; i < k; i++) { dias[i].n = firstN - (k - i); dias[i].inf = true; } }
       for (let i = 0; i < dias.length; i++) for (let j = 0; j < i; j++) if (dias[i].n != null && dias[i].n === dias[j].n && !dias[j].suelta && !dias[i].fut && dd(dias[i].fecha, dias[j].fecha) <= 21) { dias[i].suelta = true; break; }
+      if (MET && [...g.zonas].some((z) => /CUERPO COMPLETO|COMBO/.test(z))) { const esC = (d) => d.zonas.some((z) => /CUERPO COMPLETO|COMBO/.test(z)); // zona que faltó en la sesión anterior (agendada aparte): no es otra sesión del paquete
+        for (let i = 1; i < dias.length; i++) if (!esC(dias[i]) && dias.slice(0, i).some((x) => esC(x) && !x.suelta && dd(x.fecha, dias[i].fecha) <= 21)) { dias[i].suelta = true; } }
       let ultimaNum = null; for (const d of dias) { if (d.n != null && !d.inf) ultimaNum = d; else if (d.n == null && ultimaNum && dd(d.fecha, ultimaNum.fecha) <= 21 && !d.fut) d.suelta = true; }
       // 2b) total previo y "Última sesión": si el evento dice "última", ese día es la sesión N del paquete
       const zTxt0 = [...g.zonas].join(" "); const tkt = mejorTicket(TICKETS, c, g, dias); const conflicto = !!(g.total && tkt?.total && g.total !== tkt.total);
@@ -242,7 +273,7 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
       if (!total && /FACIAL|SKIN|HIFU|CIRE LIFT|BIENESTAR/.test(zTxt0) && !dias.some((d) => d.fut) && sellos >= 1) { total = sellos; totalSupuesto = true; } // facial/HIFU suelen ser de 1 sesión
       if (total) sellos = Math.min(sellos, total);
       const ultPas = [...pasadas].reverse().find((d) => d.n != null); const porConfirmar = ultPas && ultPas.n > sellos && !ultPas.ok ? { n: ultPas.n, fecha: ultPas.fecha } : null;
-      const prox = dias.filter((d) => d.fut).sort((a, b) => a.fecha.localeCompare(b.fecha))[0]; const ultFecha = pasadas.map((d) => d.fecha).sort().pop();
+      const prox = dias.filter((d) => d.fut && !(MET && d.suelta)).sort((a, b) => a.fecha.localeCompare(b.fecha))[0]; const ultFecha = pasadas.map((d) => d.fecha).sort().pop();
       const estado = total && sellos >= total ? "completo" : prox || (ultFecha && (ahora - Date.parse(ultFecha)) / DIA <= 120) ? "activo" : "inactivo";
       const nombre = g.nombreFijo ? g.nombreFijo : comboInfo ? [...g.zonas].filter((z) => z.includes("COMBO")).sort((a, b) => b.length - a.length)[0] : [...g.zonas].sort((a, b) => tokens(b).size - tokens(a).size || b.length - a.length)[0];
       const conf = confianza({ dias, total, porConfirmar, tkt, conflicto, pasadas });
@@ -252,7 +283,7 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
         leyendas: dias.filter((d) => d.nt).map((d) => ({ fecha: d.fecha, texto: d.nt })), sesiones: dias.map((d) => ({ fecha: d.fecha, n: d.n, inf: d.inf, ok: d.ok, no: d.no, fut: d.fut, suelta: d.suelta, zonas: d.zonas.map(bonito), ligada: d.ligada })) };
     });
     const t = c.titulos.sort((a, b) => b.f.localeCompare(a.f))[0]?.t ?? "";
-    salida.push({ tel: c.tel, nombre: c.nombre, titulo: t, paquetes, sinAsignar: sinZona });
+    salida.push({ clave: c.clave, tel: c.tel, nombre: c.nombre, titulo: t, paquetes, sinAsignar: sinZona });
   }
 
   // ---- 4) grupo estricto ----
@@ -260,5 +291,5 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
     return ps.every((p) => { const num = p.sesiones.filter((s) => !s.suelta); const ns = num.map((s) => s.n);
       return p.confianza.alta && p.tipo === "laser" && !p.mant && !p.regalo && !p.totalSupuesto && p.total === 8 && num.length && ns.every((n) => n != null) && !p.sesiones.some((s) => s.inf) && ns.length === new Set(ns).size; }); };
   for (const c of salida) { c.estricta = esEstricta(c); c.nivel = c.estricta ? "estricto" : (c.paquetes.filter((p) => p.estado !== "inactivo").length <= 4 && c.paquetes.filter((p) => p.estado !== "inactivo").every((p) => p.confianza.alta)) ? "alta" : "revisar"; }
-  return { clientas: salida, sospechosas: [...sospechosas], amarillo: estAmarillo };
+  return { clientas: salida, sospechosas: [...sospechosas], amarillo: { ...estAmarillo, valoraciones } };
 }

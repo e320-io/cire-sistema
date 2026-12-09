@@ -94,12 +94,12 @@ Deno.serve(async (req) => {
         if (!dry) {
           const now = new Date().toISOString(); const idPorClave = new Map<string, string>();
           for (const lote of trozos(out.clientas, 200)) {
-            const filas = lote.map((c) => ({ sucursal: s.nombre, clave: c.tel || "N:" + c.nombre, tel: c.tel || null, nombre: c.nombre, titulo_calendario: c.titulo, nivel: c.nivel, estricta: c.estricta, sin_asignar: c.sinAsignar, actualizado_en: now }));
+            const filas = lote.map((c) => ({ sucursal: s.nombre, clave: c.clave, tel: c.tel || null, nombre: c.nombre, titulo_calendario: c.titulo, nivel: c.nivel, estricta: c.estricta, sin_asignar: c.sinAsignar, actualizado_en: now }));
             const r = await sb("tarj_clientas?on_conflict=sucursal,clave&select=id,clave", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=representation" }, body: JSON.stringify(filas) });
             const j = await r.json(); if (!r.ok) throw new Error("tarj_clientas: " + JSON.stringify(j).slice(0, 300)); j.forEach((x: { id: string; clave: string }) => idPorClave.set(x.clave, x.id));
           }
           for (const lote of trozos(out.clientas, 100)) {
-            const ids = lote.map((c) => idPorClave.get(c.tel || "N:" + c.nombre)).filter(Boolean);
+            const ids = lote.map((c) => idPorClave.get(c.clave)).filter(Boolean);
             const del = await sb(`tarj_paquetes?clienta_id=in.(${ids.join(",")})`, { method: "DELETE", headers: { Prefer: "return=minimal" } }); if (!del.ok) throw new Error("borrar paquetes: " + (await del.text()).slice(0, 200));
             // Lo que recepción capturó (tarj_captura, 073) manda sobre el cálculo del Calendar para ese paquete: mismo nombre = se reemplaza (conserva la próxima cita); otro nombre = se agrega.
             const caps = ids.length ? await sb(`tarj_captura?select=clienta_id,paquete,total,sesion_n,fecha&clienta_id=in.(${ids.join(",")})&order=fecha.desc,creado_en.desc`).then((r) => r.json()) : [];
@@ -110,7 +110,7 @@ Deno.serve(async (req) => {
             const malasSet = new Set(malas.map((x: { tarj_id: string }) => x.tarj_id));
             const norm = (t: string) => String(t ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
             const aplicar = (c: (typeof lote)[number]) => {
-              const id = idPorClave.get(c.tel || "N:" + c.nombre); const vistos = new Set<string>();
+              const id = idPorClave.get(c.clave); const vistos = new Set<string>();
               const mias = caps.filter((x: { clienta_id: string; paquete: string }) => x.clienta_id === id && (vistos.has(norm(x.paquete)) ? false : (vistos.add(norm(x.paquete)), true)));
               // deno-lint-ignore no-explicit-any
               const mala = malasSet.has(id as string);
@@ -124,7 +124,7 @@ Deno.serve(async (req) => {
               }
               return ps;
             };
-            const filas = lote.flatMap((c) => aplicar(c).map((p, i) => ({ clienta_id: idPorClave.get(c.tel || "N:" + c.nombre), orden: i, nombre: p.nombre, tipo: p.tipo, combo: p.combo, mant: !!p.mant, regalo: !!p.regalo, total: p.total ?? null,
+            const filas = lote.flatMap((c) => aplicar(c).map((p, i) => ({ clienta_id: idPorClave.get(c.clave), orden: i, nombre: p.nombre, tipo: p.tipo, combo: p.combo, mant: !!p.mant, regalo: !!p.regalo, total: p.total ?? null,
               total_supuesto: !!p.totalSupuesto, sellos: p.sellos, por_confirmar: p.porConfirmar, estado: p.estado, proxima: p.proxima, ultima: p.ultima, confianza: p.confianza, ticket: p.ticket, leyendas: p.leyendas, notas: p.notas, variantes: p.variantes, sesiones: p.sesiones, actualizado_en: now })));
             for (const f of trozos(filas, 400)) { const ins = await sb("tarj_paquetes", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify(f) }); if (!ins.ok) throw new Error("insertar paquetes: " + (await ins.text()).slice(0, 300)); }
           }
