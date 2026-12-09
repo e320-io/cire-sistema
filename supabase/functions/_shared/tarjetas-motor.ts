@@ -4,6 +4,7 @@
 // Las reglas del negocio están documentadas en docs/calendario-clasificador.md y en la memoria del proyecto.
 import { clasificar, UP } from "./calendario-clasificador.ts";
 const DIA = 864e5;
+let ENLACE_ESTRICTO = false;
 const Enlace = (() => {
 const limpia = (n) => UP(String(n ?? "").replace(/\p{Extended_Pictographic}[\u{FE0F}\u{200D}]*/gu, "").replace(/\(.*?\)/g, " ").replace(/^\s*\d{1,2}\s?(TA|RA|DA|VA|MA|ER|A|O|°)?(?=\p{L})/iu, "")).replace(/[^A-Z ]/g, " ").replace(/\s+/g, " ").trim();
 const STOP = new Set(["DE", "LA", "DEL", "LOS", "LAS", "Y", "SIN", "CON", "MA", "MARIA"].filter((x) => x !== "MARIA"));
@@ -42,6 +43,8 @@ function resolver({ vocab, pool }, nombre, fecha, zonas, ns, excluirEv = -1) {
     if (!cubiertos) continue;
     const cobertura = cubiertos / T.length; let name = 0;
     if (T.length >= 2) name = cobertura === 1 ? (suma / T.length >= 0.99 ? 1 : 0.85) : cubiertos >= 2 && cobertura >= 0.66 ? 0.7 : 0; else name = suma >= 1 ? 0.5 : 0.35;
+    // Metepec: si el evento trae un apellido que la candidata no tiene Y la candidata trae otros que el evento no (Valeria Rodríguez Alonso ≠ Valeria Monserrat Rodríguez Solis) no se liga
+    if (ENLACE_ESTRICTO && name === 0.7) { const cub = new Set(); for (const t of T) for (const [v] of expand(t, vocab)) cub.add(v); const extras = [...aval].filter((v) => !cub.has(v)); const ajeno = T.some((t) => ![...expand(t, vocab)].some(([v]) => aval.has(v)) && !extras.some((v) => lev(t, v) <= 2)); if (extras.length > 0 && ajeno) name = 0; }
     if (!name) continue;
     let ctx = 0; const previos = evs.filter((e) => e.fecha <= fecha).map((e) => e.fecha).sort();
     if (previos.length) { const dias = (Date.parse(fecha) - Date.parse(previos.at(-1))) / 864e5; if (dias <= 200) ctx += 0.25; if (dias <= 60) ctx += 0.1; }
@@ -68,16 +71,25 @@ return { armarPool, resolver, decidir, toks };
 const MZ = "[A-ZÁÉÍÓÚÑ]+";
 function limpiarMetepec(e) {
   let d = String(e.d ?? "");
-  if (/VALORACI[OÓ]N/i.test(d) && !/SESI[OÓ]N\s*\d/i.test(d)) return null;
+  if (/VALORAC/i.test(d) && !/SESI[OÓ]N\s*\d/i.test(d)) return null;
+  // Borradores: los sábados después de las 4 pm y cualquier día después de las 8 pm son citas que no se hicieron / no contestaron y se dejan ahí "por si se reactivan".
+  // Solo se descartan las que no tienen ✅ y no son una sesión ya numerada (salvo 🧊 / "aún no da anticipo").
+  if (/T\d\d:/.test(String(e.ini))) { const h = +String(e.ini).slice(11, 13), sab = new Date(String(e.ini).slice(0, 10) + "T12:00:00Z").getUTCDay() === 6;
+    if ((h >= 20 || (sab && h >= 16)) && !/✅/.test(e.t) && (!/SESI[OÓ]N\s*\d/i.test(d) || /🧊|A[UÚ]N NO DA ANTICIPO/i.test(e.t + " " + d))) return null; }
   d = d.replace(/(\d{1,2})\s+DE\s+(\d{1,2})\s+SESIONES/gi, "SESION $1 DE $2");
   d = d.replace(new RegExp(MZ + "\\s+\\d{1,2}\\s+SESIONES(?:\\s+Y\\s+\\d{1,2}\\s+DE\\s+L[AÁ]SER\\s+" + MZ + ")?\\s+(?=" + MZ + "\\s+SESI[OÓ]N\\s*\\d)", "gi"), "");
-  d = d.replace(/(SESI[OÓ]N\s*\d+(?:\s*DE\s*\d+)?[^\n]*?)\s+\b(?:PAGO|ANTICIPO|COMPRO(?!\s+MANTENIMIENTO))\b[^\n]*/gi, "$1");
+  d = d.replace(/(SESI[OÓ]N\s*\d+(?:\s*DE\s*\d+)?[^\n]*?)(?:\s+\b(?:PAGO|ANTICIPO)|[ \t]+\bCOMPRO(?!\s+MANTENIMIENTO))\b[^\n]*/gi, "$1");
   return d === e.d ? e : { ...e, d };
 }
 export function armarTarjetas({ sucursal, eventos, tickets = [], clientasSis = [], paquetesSis = [], ahoraMs, hoy }) {
   const ahora = ahoraMs ?? Date.now();
   const MET = sucursal === "Metepec"; let valoraciones = 0;
-  if (MET) { const n0 = eventos.length; eventos = eventos.map(limpiarMetepec).filter(Boolean); valoraciones = n0 - eventos.length; }
+  ENLACE_ESTRICTO = MET; let ajenos = 0;
+  if (MET) { const n0 = eventos.length; const crudos = eventos; eventos = eventos.map(limpiarMetepec).filter(Boolean); valoraciones = n0 - eventos.length;
+    // Un pago (sin sesión) cuyo # de recibo aparece en las citas de OTRA persona lo hizo otra: la mamá/hija paga y la sesión es de la otra (caso Grisell / Mariana Becerra).
+    const tel10m = (t) => { const d = String(t ?? "").replace(/\D/g, ""); return d.length >= 10 ? d.slice(-10) : ""; }; const rec = (d) => [...String(d).matchAll(/RECIBO\s*(?:#|N[OUÚ]\.?)?\s*(\d{3,5})/gi)].map((m) => m[1]);
+    const duenos = new Map(); for (const e of crudos) if (/SESI[OÓ]N\s*\d/i.test(e.d)) for (const r of rec(e.d)) duenos.set(r, new Set([...(duenos.get(r) ?? []), tel10m(e.t)]));
+    const n1 = eventos.length; eventos = eventos.filter((e) => { if (/SESI[OÓ]N\s*\d/i.test(e.d)) return true; const rs = rec(e.d), t = tel10m(e.t); return !(rs.length && t && rs.every((r) => duenos.get(r)?.size && ![...duenos.get(r)].includes(t))); }); ajenos = n1 - eventos.length; }
   const HOY = hoy ?? new Date(ahora).toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" });
   // ---- 1) enlace por nombre de las citas sin celular ----
   const evC = eventos.map((e, i) => ({ e, i, r: clasificar(e) }));
@@ -263,14 +275,15 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
       // 3) sellos
       const pasadas = dias.filter((d) => !d.fut && !d.suelta), oks = pasadas.filter((d) => d.ok), numerados = dias.filter((d) => d.n != null && !d.suelta);
       const viejas = pasadas.filter((d) => d.n != null && !d.no && d.fecha < HOY), maxVieja = Math.max(0, ...viejas.map((d) => d.n));
-      const maxOk = Math.max(0, ...oks.filter((d) => d.n != null).map((d) => d.n), maxVieja), anyMax = Math.max(0, ...numerados.map((d) => d.n)), implicado = anyMax >= 2 ? anyMax - 1 : 0;
+      const maxOk = Math.max(0, ...oks.filter((d) => d.n != null).map((d) => d.n), maxVieja), anyMax = Math.max(0, ...numerados.map((d) => d.n)), implicado = MET ? Math.max(0, ...numerados.filter((d) => d.n >= 2 && !dias.some((x) => x.n === d.n - 1 && x.fut)).map((d) => d.n - 1)) : anyMax >= 2 ? anyMax - 1 : 0; // Metepec: si la sesión anterior también está a futuro (agendaron la 6 y la 7 con anticipación) no se hizo
       const primeraN = numerados.length ? Math.min(...numerados.map((d) => d.n)) : 1, conteo = oks.length;
       // total
       const zTxt = [...g.zonas].join(" "), comboInfo = [...g.zonas].map(comboDe).find(Boolean), noOcho = NO_8.test(zTxt);
       let total = totalPre; let totalSupuesto = false; const ns0 = numerados.map((d) => d.n), repetido = ns0.length !== new Set(ns0).size, diasPas = pasadas.filter((d) => !d.no && d.fecha < HOY).length;
       let sellos = Math.max(maxOk, implicado, conteo, repetido ? diasPas : 0); // "1° 1° 1° 1°" copiado y pegado: cada día pasado es una sesión
       if (g.mant && !total && sellos >= 4) { total = 4; totalSupuesto = true; } // mantenimiento con ≥4 sesiones: casi seguro ya terminó (los totales conocidos son 1, 2 o 4)
-      if (!total && /FACIAL|SKIN|HIFU|CIRE LIFT|BIENESTAR/.test(zTxt0) && !dias.some((d) => d.fut) && sellos >= 1) { total = sellos; totalSupuesto = true; } // facial/HIFU suelen ser de 1 sesión
+      if (!total && /FACIAL|SKIN|HIFU|CIRE LIFT|BIENESTAR/.test(zTxt0) && !dias.some((d) => d.fut) && sellos >= 1) { total = sellos; totalSupuesto = true; }
+      if (MET && !total && /FACIAL|SKIN|HIFU|CIRE LIFT|BIENESTAR/.test(zTxt0)) { total = 1; totalSupuesto = true; } // Metepec: es de 1 sesión; si fuera de 2 la descripción lo dice // facial/HIFU suelen ser de 1 sesión
       if (total) sellos = Math.min(sellos, total);
       const ultPas = [...pasadas].reverse().find((d) => d.n != null); const porConfirmar = ultPas && ultPas.n > sellos && !ultPas.ok ? { n: ultPas.n, fecha: ultPas.fecha } : null;
       const prox = dias.filter((d) => d.fut && !(MET && d.suelta)).sort((a, b) => a.fecha.localeCompare(b.fecha))[0]; const ultFecha = pasadas.map((d) => d.fecha).sort().pop();
@@ -291,5 +304,5 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
     return ps.every((p) => { const num = p.sesiones.filter((s) => !s.suelta); const ns = num.map((s) => s.n);
       return p.confianza.alta && p.tipo === "laser" && !p.mant && !p.regalo && !p.totalSupuesto && p.total === 8 && num.length && ns.every((n) => n != null) && !p.sesiones.some((s) => s.inf) && ns.length === new Set(ns).size; }); };
   for (const c of salida) { c.estricta = esEstricta(c); c.nivel = c.estricta ? "estricto" : (c.paquetes.filter((p) => p.estado !== "inactivo").length <= 4 && c.paquetes.filter((p) => p.estado !== "inactivo").every((p) => p.confianza.alta)) ? "alta" : "revisar"; }
-  return { clientas: salida, sospechosas: [...sospechosas], amarillo: { ...estAmarillo, valoraciones } };
+  return { clientas: salida, sospechosas: [...sospechosas], amarillo: { ...estAmarillo, descartados: valoraciones, pagosDeOtra: ajenos } };
 }
