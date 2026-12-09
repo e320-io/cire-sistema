@@ -83,7 +83,11 @@ function limpiarMetepec(e) {
 }
 export function armarTarjetas({ sucursal, eventos, tickets = [], clientasSis = [], paquetesSis = [], ahoraMs, hoy }) {
   const ahora = ahoraMs ?? Date.now();
-  const MET = sucursal === "Metepec"; let valoraciones = 0;
+  const MET = sucursal === "Metepec", POL = sucursal === "Polanco"; let valoraciones = 0;
+  // Polanco: una VALORACIÓN no es sesión ni paquete (evento amarillo o no: si no compró, no hay paquete).
+  if (POL) { const n0 = eventos.length; eventos = eventos.filter((e) => !(/VALORAC/i.test(String(e.d ?? "") + " " + String(e.t ?? "")) && !/SESI[OÓ]N|\bSES\b/i.test(String(e.d ?? "")))); valoraciones = n0 - eventos.length;
+    // "5ta sesion de french y 1ra de axilas" (french = french bikini) y "Última de french bikini y 4 de axilas" (4 = 4ta)
+    eventos = eventos.map((e) => { const d = String(e.d ?? "").replace(/\bde\s+french\s+y\b/gi, "de french bikini y").replace(/\by\s+(\d{1,2})\s+de\s+/gi, "y $1ta de "); return d === e.d ? e : { ...e, d }; }); }
   ENLACE_ESTRICTO = MET; let ajenos = 0;
   if (MET) { const n0 = eventos.length; const crudos = eventos; eventos = eventos.map(limpiarMetepec).filter(Boolean); valoraciones = n0 - eventos.length;
     // Un pago (sin sesión) cuyo # de recibo aparece en las citas de OTRA persona lo hizo otra: la mamá/hija paga y la sesión es de la otra (caso Grisell / Mariana Becerra).
@@ -109,9 +113,11 @@ const sub = (a, b) => [...a].every((x) => b.has(x));
 const dd = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / DIA;
 const TRAT = /DESPIGMENT|HIFU|MOLDEO|FACIAL|SKIN|PDRN|LIPOLASER|BABY CLEAN|CIRE|SCULPT|ANTICEL|POST/;
 const familia = (G) => [...new Set([...G.zonas].map((z) => (z.match(TRAT) ?? [""])[0]))].filter(Boolean).sort().join("+");
-const cerro = (G) => G.ev.filter((e) => e.n != null && e.n >= 8 && !e.fut).map((e) => e.fecha).sort()[0];
+const cerro = (G) => { const L = [...G.ev].sort((a, b) => a.fecha.localeCompare(b.fecha)); let mx = 0; for (const e of L) { if (!e.fut && ((e.n != null && e.n >= 8) || (POL && e.ultima && mx >= 6))) return e.fecha; if (e.n != null) mx = Math.max(mx, e.n); } return undefined; }; // Polanco: "Última…" cierra el paquete solo si ya iba en la sesión 6+
 const nuevoDespues = (A, B) => { const d = cerro(A); return !!d && B.ev.some((y) => y.n != null && y.n < 8 && y.fecha > d); }; // sesiones bajas DESPUÉS de una S8 = paquete nuevo
-const compat = (A, B) => { if (familia(A) !== familia(B)) return false; if (nuevoDespues(A, B) || nuevoDespues(B, A)) return false; if (!!A.mant !== !!B.mant) return false; if (A.total && B.total && A.total !== B.total) return false; for (const x of A.ev) for (const y of B.ev) if (x.n != null && y.n != null && x.n === y.n && !x.fut && !y.fut && dd(x.fecha, y.fecha) > 20) return false; return true; };
+const minF = (G) => G.ev.map((e) => e.fecha).sort()[0], maxF = (G) => G.ev.map((e) => e.fecha).sort().pop(), mxN = (G) => Math.max(0, ...G.ev.map((e) => e.n ?? 0)), mnN = (G) => Math.min(99, ...G.ev.filter((e) => e.n != null).map((e) => e.n));
+const nuevoPaqPol = (A, B) => POL && B.ev.some((e) => e.pg) && ((maxF(A) < minF(B) && dd(maxF(A), minF(B)) > 21 && mnN(B) < mxN(A)) || (cerro(A) && minF(B) > cerro(A) && dd(cerro(A), minF(B)) > 21)); // Polanco: el número vuelve a bajar, o empieza algo >3 semanas después de cerrar (S8 / última) = otro paquete // Polanco: el número vuelve a bajar tras >3 semanas = otro paquete
+const compat = (A, B) => { if (familia(A) !== familia(B)) return false; if (nuevoPaqPol(A, B) || nuevoPaqPol(B, A)) return false; if (nuevoDespues(A, B) || nuevoDespues(B, A)) return false; if (!!A.mant !== !!B.mant) return false; if (A.total && B.total && A.total !== B.total) return false; for (const x of A.ev) for (const y of B.ev) if (x.n != null && y.n != null && x.n === y.n && !x.fut && !y.fut && dd(x.fecha, y.fecha) > 20) return false; return true; };
 const nums = (G) => [...new Set(G.ev.map((e) => e.n).filter((n) => n != null))].sort((a, b) => a - b);
 const contiguo = (n) => n.length > 0 && n[n.length - 1] - n[0] + 1 === n.length;
 // Una sesión numerada baja (<8) DESPUÉS de una S8 de la misma zona = otro paquete (ej. recompra o mantenimiento): se parte en ciclos.
@@ -121,9 +127,11 @@ function partirCiclos(g) {
     const cur = ciclos[ciclos.length - 1];
     const bajaS8 = e.n != null && fecha8 && e.n < 8 && e.fecha > fecha8 && dd(e.fecha, fecha8) > 28;                                             // sesión baja después de una S8
     const bajaFuerte = e.n != null && maxN >= 4 && e.n <= maxN - 3 && cur.length && dd(e.fecha, cur[cur.length - 1].fecha) > 14; // el número cae ≥3 (S7 → S2): paquete nuevo
-    if (bajaS8) { ciclos.push([]); fecha8 = null; maxN = 0; }
+    const bajaPol = POL && e.pg && e.n != null && maxN >= 2 && e.n < maxN && cur.length && dd(e.fecha, cur[cur.length - 1].fecha) > 21; // Polanco: el número baja tras >3 semanas (3 → 1) = paquete nuevo
+    const nuevaCompra = POL && e.pg && fecha8 && e.n == null && !e.ultima && e.fecha > fecha8 && dd(e.fecha, fecha8) > 21; // cita sin número mucho después de cerrar el paquete = compra nueva
+    if (bajaS8 || bajaPol || nuevaCompra) { const mov = POL && fecha8 ? cur.filter((x) => x.n == null && x.fecha > fecha8) : []; for (const m of mov) cur.splice(cur.indexOf(m), 1); ciclos.push([...mov]); fecha8 = null; maxN = 0; } // las citas sin número posteriores a la S8 (la compra) abren el paquete nuevo
     else if (bajaFuerte) { const pico = cur.map((x) => x.n).lastIndexOf(maxN); const cola = cur.splice(pico + 1); ciclos.push(cola); fecha8 = null; maxN = 0; }
-    ciclos[ciclos.length - 1].push(e); if (e.n != null) maxN = Math.max(maxN, e.n); if (e.n != null && e.n >= 8 && !e.fut && !fecha8) fecha8 = e.fecha;
+    ciclos[ciclos.length - 1].push(e); if (e.n != null) maxN = Math.max(maxN, e.n); if (((e.n != null && e.n >= 8) || (POL && e.ultima && maxN >= 6)) && !e.fut && !fecha8) fecha8 = e.fecha;
   }
   const conReglas = (cc, base) => { const total = Math.max(0, ...cc.map((x) => x.t ?? 0)) || null; const mant = cc.some((x) => x.m) || (total === 4 && base.laser);   // láser de 4 sesiones = mantenimiento
     return { ...base, zonas: new Set(base.zonas), ev: cc, total: total ?? (ciclos.length > 1 ? null : base.total), mant, regalo: cc.some((x) => x.reg), tk: base.tk }; };
@@ -218,7 +226,7 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
   for (const e of ev) { const r0 = clasificar(e); const m = UPx(e.d).match(/COMPRO\s+MANTENIMIENTO\s+(?:DE\s+)?([A-Z ,Y]{4,60})/); if (m && r0.tel) { const prev = compraMant.get(r0.tel); const tk = tokens(m[1]); if (!prev || e.ini.slice(0, 10) < prev.fecha) compraMant.set(r0.tel, { fecha: e.ini.slice(0, 10), tk }); } }
   // Metepec: el equipo casi no pone ✅/❌; cuando la clienta agenda y no viene (pierde la sesión) cambian el evento a AMARILLO (colorId 5).
   // Amarillo = sesión perdida = CUENTA como usada, salvo que la hayan reagendado: otro evento de la misma clienta en los siguientes 15 días cuya descripción sea de la misma sesión/zona.
-  const AMARILLO = sucursal === "Metepec" ? "5" : null; const porClave = new Map(); const claveEv = (e, r) => { const lk = r.categoria === "cita_sin_celular" ? linkDe.get(e.id) : null; const tel = lk && lk.tier !== "C" ? lk.tel : r.tel; return tel || "N:" + r.nombre.toUpperCase(); };
+  const AMARILLO = MET || POL ? "5" : null; const porClave = new Map(); const claveEv = (e, r) => { const lk = r.categoria === "cita_sin_celular" ? linkDe.get(e.id) : null; const tel = lk && lk.tier !== "C" ? lk.tel : r.tel; return tel || "N:" + r.nombre.toUpperCase(); };
   const estAmarillo = { total: 0, perdidas: 0, reagendadas: 0, conOtraCita15d: 0, conOtraCita15dDistintoN: 0, sinClave: 0 };
   if (AMARILLO) for (const e of ev) { const r = clasificar(e); if (!r.sesiones.length || !["sesion", "cita_sin_celular"].includes(r.categoria)) continue; const k = claveEv(e, r); porClave.set(k, [...(porClave.get(k) ?? []), { id: e.id, fecha: e.ini.slice(0, 10), ini: e.ini, r }]); }
   const reagendadoCerca = (e, r) => { const f = e.ini.slice(0, 10); const nY = r.sesiones.map((s) => s.n).filter((n) => n != null); const zY = new Set(r.sesiones.flatMap((s) => [...tokens(s.zona)])); // número y zonas de la cita amarilla
@@ -233,6 +241,8 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
       estAmarillo.total++; const f0 = e.ini.slice(0, 10);
       if ((porClave.get(claveEv(e, r)) ?? []).some((o) => o.id !== e.id && o.fecha > f0 && dd(o.fecha, f0) <= 15)) estAmarillo.conOtraCita15d++;
       if (reagendadoCerca(e, r)) { estAmarillo.reagendadas++; continue; }
+      // Polanco: amarillo sin número de sesión (ej. "Paga paquete") o de una 1ª sesión con anticipo pendiente = no vino y no hay paquete
+      if (POL && (/ANTICIPO PENDIENTE|A[UÚ]N NO|NO HA PAGADO|PENDIENTE DE PAGO/i.test(e.d) || r.sesiones.every((x) => x.n == null && !x.ultima))) continue;
       estAmarillo.perdidas++; perdida = true;
     }
     const lk = r.categoria === "cita_sin_celular" ? linkDe.get(e.id) : null; let tel = r.tel, ligada = null; if (lk && lk.tier !== "C") { tel = lk.tel; ligada = lk.tier; }
@@ -249,7 +259,7 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
       const g = c.gs.get(gk) ?? { zonas: new Set([s.zona]), ev: [], laser: false, mant: false, total: null, tk: tokens(s.zona) }; c.gs.set(gk, g);
       g.laser = g.laser || s.laser; g.mant = g.mant || s.mant; if (s.total) g.total = Math.max(g.total ?? 0, s.total);
       g.regalo = g.regalo || !!s.regalo;
-      g.ev.push({ nr: !!s.noRealizada, nt: s.nota, t: s.total, m: s.mant, reg: !!s.regalo, n: s.n, fecha, ok: (r.ok || perdida) && !fut && !(r.noLlego && !perdida) && !s.noRealizada && ligada !== "B", no: (r.noLlego && !perdida) || !!s.noRealizada, fut, ligada, z: s.zona, ultima: s.ultima });
+      g.ev.push({ pg: /\bPAGO\b|RECIBO|ANTICIPO/i.test(e.d), nr: !!s.noRealizada, nt: s.nota, t: s.total, m: s.mant, reg: !!s.regalo, n: s.n, fecha, ok: (r.ok || perdida) && !fut && !(r.noLlego && !perdida) && !s.noRealizada && ligada !== "B", no: (r.noLlego && !perdida) || !!s.noRealizada, fut, ligada, z: s.zona, ultima: s.ultima });
     }
   }
   const salida = [];
@@ -271,23 +281,25 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
       // 2b) total previo y "Última sesión": si el evento dice "última", ese día es la sesión N del paquete
       const zTxt0 = [...g.zonas].join(" "); const tkt = mejorTicket(TICKETS, c, g, dias); const conflicto = !!(g.total && tkt?.total && g.total !== tkt.total);
       const totalPre = g.regalo ? 1 : g.total ?? tkt?.total ?? (g.laser && !g.mant && !NO_8.test(zTxt0) ? 8 : null);
-      for (const d of dias) if (d.ult && d.n == null && totalPre) d.n = totalPre;
+      let totalPre2 = totalPre; if (POL && !g.total && !tkt?.total && dias.some((d) => d.ult && d.n == null)) { const pm = Math.max(0, ...dias.filter((d) => d.n != null).map((d) => d.n)); if (pm >= 1 && pm <= 3) totalPre2 = pm + 1; } // "Última de retoque cc" tras la sesión 3 = paquete de 4
+      for (const d of dias) if (d.ult && d.n == null && totalPre2) d.n = totalPre2;
       // 3) sellos
       const pasadas = dias.filter((d) => !d.fut && !d.suelta), oks = pasadas.filter((d) => d.ok), numerados = dias.filter((d) => d.n != null && !d.suelta);
       const viejas = pasadas.filter((d) => d.n != null && !d.no && d.fecha < HOY), maxVieja = Math.max(0, ...viejas.map((d) => d.n));
-      const maxOk = Math.max(0, ...oks.filter((d) => d.n != null).map((d) => d.n), maxVieja), anyMax = Math.max(0, ...numerados.map((d) => d.n)), implicado = MET ? Math.max(0, ...numerados.filter((d) => d.n >= 2 && !dias.some((x) => x.n === d.n - 1 && x.fut)).map((d) => d.n - 1)) : anyMax >= 2 ? anyMax - 1 : 0; // Metepec: si la sesión anterior también está a futuro (agendaron la 6 y la 7 con anticipación) no se hizo
+      const maxOk = Math.max(0, ...oks.filter((d) => d.n != null).map((d) => d.n), maxVieja), anyMax = Math.max(0, ...numerados.map((d) => d.n)), implicado = MET || POL ? Math.max(0, ...numerados.filter((d) => d.n >= 2 && !dias.some((x) => x.n === d.n - 1 && x.fut)).map((d) => d.n - 1)) : anyMax >= 2 ? anyMax - 1 : 0; // Metepec: si la sesión anterior también está a futuro (agendaron la 6 y la 7 con anticipación) no se hizo
       const primeraN = numerados.length ? Math.min(...numerados.map((d) => d.n)) : 1, conteo = oks.length;
       // total
       const zTxt = [...g.zonas].join(" "), comboInfo = [...g.zonas].map(comboDe).find(Boolean), noOcho = NO_8.test(zTxt);
-      let total = totalPre; let totalSupuesto = false; const ns0 = numerados.map((d) => d.n), repetido = ns0.length !== new Set(ns0).size, diasPas = pasadas.filter((d) => !d.no && d.fecha < HOY).length;
+      let total = totalPre2 !== totalPre ? totalPre2 : totalPre; let totalSupuesto = false; const ns0 = numerados.map((d) => d.n), repetido = ns0.length !== new Set(ns0).size, diasPas = pasadas.filter((d) => !d.no && d.fecha < HOY).length;
       let sellos = Math.max(maxOk, implicado, conteo, repetido ? diasPas : 0); // "1° 1° 1° 1°" copiado y pegado: cada día pasado es una sesión
       if (g.mant && !total && sellos >= 4) { total = 4; totalSupuesto = true; } // mantenimiento con ≥4 sesiones: casi seguro ya terminó (los totales conocidos son 1, 2 o 4)
       if (!total && /FACIAL|SKIN|HIFU|CIRE LIFT|BIENESTAR/.test(zTxt0) && !dias.some((d) => d.fut) && sellos >= 1) { total = sellos; totalSupuesto = true; }
       if (MET && !total && /FACIAL|SKIN|HIFU|CIRE LIFT|BIENESTAR/.test(zTxt0)) { total = 1; totalSupuesto = true; } // Metepec: es de 1 sesión; si fuera de 2 la descripción lo dice // facial/HIFU suelen ser de 1 sesión
+      if (POL && /CERA/.test(zTxt0)) { total = 1; totalSupuesto = true; if (pasadas.some((d) => !d.no)) sellos = 1; } // la cera es una sesión suelta: no se venden paquetes de cera
       if (total) sellos = Math.min(sellos, total);
       const ultPas = [...pasadas].reverse().find((d) => d.n != null); const porConfirmar = ultPas && ultPas.n > sellos && !ultPas.ok ? { n: ultPas.n, fecha: ultPas.fecha } : null;
       const prox = dias.filter((d) => d.fut && !(MET && d.suelta)).sort((a, b) => a.fecha.localeCompare(b.fecha))[0]; const ultFecha = pasadas.map((d) => d.fecha).sort().pop();
-      const estado = total && sellos >= total ? "completo" : prox || (ultFecha && (ahora - Date.parse(ultFecha)) / DIA <= 120) ? "activo" : "inactivo";
+      const estado = total && sellos >= total ? "completo" : POL && !total && !prox && !g.laser && sellos >= 5 ? "inactivo" : prox || (ultFecha && (ahora - Date.parse(ultFecha)) / DIA <= 120) ? "activo" : "inactivo";
       const nombre = g.nombreFijo ? g.nombreFijo : comboInfo ? [...g.zonas].filter((z) => z.includes("COMBO")).sort((a, b) => b.length - a.length)[0] : [...g.zonas].sort((a, b) => tokens(b).size - tokens(a).size || b.length - a.length)[0];
       const conf = confianza({ dias, total, porConfirmar, tkt, conflicto, pasadas });
       const notas = []; if (g.nota1) notas.push(g.nota1); if (g.notaCambio) notas.push(g.notaCambio); if (dias.some((d) => d.inf)) notas.push("numeré la(s) sesión(es) anterior(es) a la primera con número"); if (dias.some((d) => d.suelta)) notas.push("hay citas de zona suelta pegadas a una sesión del combo");
