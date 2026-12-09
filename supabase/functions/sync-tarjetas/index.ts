@@ -88,7 +88,6 @@ Deno.serve(async (req) => {
       const t0 = Date.now(); let error: string | null = null; let st: any = { eventos: 0, clientas: 0, paquetes: 0, estrictas: 0, alta: 0 };
       try {
         const evs = await eventos(s.calendar_id, desde, hasta);
-         // TEMPORAL de diagnóstico (solo lectura, requiere la llave del sync)
         const out = armarTarjetas({ sucursal: s.nombre, eventos: evs, tickets, clientasSis, paquetesSis, ahoraMs: ahora });
         st = { eventos: evs.length, clientas: out.clientas.length, paquetes: out.clientas.reduce((a, c) => a + c.paquetes.length, 0),
           estrictas: out.clientas.filter((c) => c.estricta).length, alta: out.clientas.filter((c) => c.nivel === "alta").length, amarillo: out.amarillo, colores: evs.reduce((a: Record<string, number>, e) => { const k = String(e.c ?? "sin"); a[k] = (a[k] ?? 0) + 1; return a; }, {}) };
@@ -129,7 +128,7 @@ Deno.serve(async (req) => {
               total_supuesto: !!p.totalSupuesto, sellos: p.sellos, por_confirmar: p.porConfirmar, estado: p.estado, proxima: p.proxima, ultima: p.ultima, confianza: p.confianza, ticket: p.ticket, leyendas: p.leyendas, notas: p.notas, variantes: p.variantes, sesiones: p.sesiones, actualizado_en: now })));
             for (const f of trozos(filas, 400)) { const ins = await sb("tarj_paquetes", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify(f) }); if (!ins.ok) throw new Error("insertar paquetes: " + (await ins.text()).slice(0, 300)); }
           }
-          if (s.nombre === "Metepec" || s.nombre === "Polanco" || s.nombre === "Oriente") { // clientas que ya no salen del cálculo (solo tenían valoraciones, borradores o pagos de otra persona): se les quita el paquete viejo, salvo lo capturado por recepción
+          if (s.nombre === "Metepec" || s.nombre === "Polanco" || s.nombre === "Oriente" || s.nombre === "Valle") { // clientas que ya no salen del cálculo (solo tenían valoraciones, borradores o pagos de otra persona): se les quita el paquete viejo, salvo lo capturado por recepción
             const viejas = await todas(`tarj_clientas?select=id&sucursal=eq.${enc(s.nombre)}&actualizado_en=lt.${enc(now)}`); const idsV = viejas.map((x) => x.id);
             for (const lote of trozos(idsV, 100)) { const caps = await sb(`tarj_captura?select=clienta_id&clienta_id=in.(${lote.join(",")})`).then((r) => r.json()); const conCap = new Set((Array.isArray(caps) ? caps : []).map((x: { clienta_id: string }) => x.clienta_id)); const borrar = lote.filter((x) => !conCap.has(x));
               if (borrar.length) { const d = await sb(`tarj_paquetes?clienta_id=in.(${borrar.join(",")})`, { method: "DELETE", headers: { Prefer: "return=minimal" } }); if (!d.ok) throw new Error("limpiar paquetes viejos: " + (await d.text()).slice(0, 200)); } }
