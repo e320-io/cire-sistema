@@ -183,8 +183,19 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
   const C = new Map(), UPx = (x) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
   const compraMant = new Map(); // tel -> {fecha, tk}  ("COMPRO MANTENIMIENTO DE AXILAS GLUTEOS Y BIKINI ...")
   for (const e of ev) { const r0 = clasificar(e); const m = UPx(e.d).match(/COMPRO\s+MANTENIMIENTO\s+(?:DE\s+)?([A-Z ,Y]{4,60})/); if (m && r0.tel) { const prev = compraMant.get(r0.tel); const tk = tokens(m[1]); if (!prev || e.ini.slice(0, 10) < prev.fecha) compraMant.set(r0.tel, { fecha: e.ini.slice(0, 10), tk }); } }
+  // Metepec: el equipo casi no pone ✅/❌; cuando la clienta agenda y no viene (pierde la sesión) cambian el evento a AMARILLO (colorId 5).
+  // Amarillo = sesión perdida = CUENTA como usada, salvo que la hayan reagendado: otro evento de la misma clienta en los siguientes 15 días cuya descripción sea de la misma sesión/zona.
+  const AMARILLO = sucursal === "Metepec" ? "5" : null; const porClave = new Map(); const claveEv = (e, r) => { const lk = r.categoria === "cita_sin_celular" ? linkDe.get(e.id) : null; const tel = lk && lk.tier !== "C" ? lk.tel : r.tel; return tel || "N:" + r.nombre.toUpperCase(); };
+  const estAmarillo = { total: 0, perdidas: 0, reagendadas: 0 };
+  if (AMARILLO) for (const e of ev) { const r = clasificar(e); if (!r.sesiones.length || !["sesion", "cita_sin_celular"].includes(r.categoria)) continue; const k = claveEv(e, r); porClave.set(k, [...(porClave.get(k) ?? []), { id: e.id, fecha: e.ini.slice(0, 10), ini: e.ini, r }]); }
+  const reagendadoCerca = (e, r) => { const f = e.ini.slice(0, 10); const nY = r.sesiones.map((s) => s.n).filter((n) => n != null); const zY = new Set(r.sesiones.flatMap((s) => [...tokens(s.zona)])); // número y zonas de la cita amarilla
+    return (porClave.get(claveEv(e, r)) ?? []).some((o) => { if (o.id === e.id || o.fecha <= f || dd(o.fecha, f) > 15) return false;
+      const nO = o.r.sesiones.map((s) => s.n).filter((n) => n != null), zO = new Set(o.r.sesiones.flatMap((s) => [...tokens(s.zona)]));
+      const mismaZona = !zY.size || !zO.size || [...zY].some((w) => zO.has(w)); const mismoN = !nY.length || !nO.length || nO.some((n) => nY.includes(n)); // si la nueva cita trae OTRO número (la siguiente sesión), la amarilla sí se perdió
+      return mismaZona && mismoN; }); };
   for (const e of ev) {
     const r = clasificar(e); if (!r.sesiones.length || !["sesion", "cita_sin_celular"].includes(r.categoria)) continue;
+    let perdida = false; if (AMARILLO && e.c === AMARILLO && Date.parse(e.ini) <= ahora) { estAmarillo.total++; if (reagendadoCerca(e, r)) { estAmarillo.reagendadas++; continue; } estAmarillo.perdidas++; perdida = true; } // reagendada: no se cuenta, manda el evento nuevo
     const lk = r.categoria === "cita_sin_celular" ? linkDe.get(e.id) : null; let tel = r.tel, ligada = null; if (lk && lk.tier !== "C") { tel = lk.tel; ligada = lk.tier; }
     const nombre = r.nombre.replace(/^\d{1,2}\s?(ta|ra|da|va|ma|er|a|o|°)?(?=\p{L})/iu, "").replace(/[-\s]+$/, "").trim();
     const key = tel || "N:" + nombre.toUpperCase(); const c = C.get(key) ?? { key, tel, nombre, titulos: [], gs: new Map() }; C.set(key, c);
@@ -198,7 +209,7 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
       const g = c.gs.get(gk) ?? { zonas: new Set([s.zona]), ev: [], laser: false, mant: false, total: null, tk: tokens(s.zona) }; c.gs.set(gk, g);
       g.laser = g.laser || s.laser; g.mant = g.mant || s.mant; if (s.total) g.total = Math.max(g.total ?? 0, s.total);
       g.regalo = g.regalo || !!s.regalo;
-      g.ev.push({ nr: !!s.noRealizada, nt: s.nota, t: s.total, m: s.mant, reg: !!s.regalo, n: s.n, fecha, ok: r.ok && !fut && !r.noLlego && !s.noRealizada && ligada !== "B", no: r.noLlego || !!s.noRealizada, fut, ligada, z: s.zona, ultima: s.ultima });
+      g.ev.push({ nr: !!s.noRealizada, nt: s.nota, t: s.total, m: s.mant, reg: !!s.regalo, n: s.n, fecha, ok: (r.ok || perdida) && !fut && !(r.noLlego && !perdida) && !s.noRealizada && ligada !== "B", no: (r.noLlego && !perdida) || !!s.noRealizada, fut, ligada, z: s.zona, ultima: s.ultima });
     }
   }
   const salida = [];
@@ -249,5 +260,5 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
     return ps.every((p) => { const num = p.sesiones.filter((s) => !s.suelta); const ns = num.map((s) => s.n);
       return p.confianza.alta && p.tipo === "laser" && !p.mant && !p.regalo && !p.totalSupuesto && p.total === 8 && num.length && ns.every((n) => n != null) && !p.sesiones.some((s) => s.inf) && ns.length === new Set(ns).size; }); };
   for (const c of salida) { c.estricta = esEstricta(c); c.nivel = c.estricta ? "estricto" : (c.paquetes.filter((p) => p.estado !== "inactivo").length <= 4 && c.paquetes.filter((p) => p.estado !== "inactivo").every((p) => p.confianza.alta)) ? "alta" : "revisar"; }
-  return { clientas: salida, sospechosas: [...sospechosas] };
+  return { clientas: salida, sospechosas: [...sospechosas], amarillo: estAmarillo };
 }
