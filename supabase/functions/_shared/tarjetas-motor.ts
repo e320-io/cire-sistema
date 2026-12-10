@@ -309,7 +309,7 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
       const g = c.gs.get(gk) ?? { zonas: new Set([s.zona]), ev: [], laser: false, mant: false, total: null, tk: tokens(s.zona) }; c.gs.set(gk, g);
       g.laser = g.laser || s.laser; g.mant = g.mant || s.mant; if (s.total) g.total = Math.max(g.total ?? 0, s.total);
       g.regalo = g.regalo || !!s.regalo;
-      g.ev.push({ pg: (VAL ? /PAGO|PAGADO|RECIBO|ANTICIPO|#\d{4}/i : /\bPAGO\b|RECIBO|ANTICIPO/i).test(e.d) || (POL && (pagosPor.get(key) ?? []).some((f) => f <= fecha && dd(f, fecha) <= 60)), nr: !!s.noRealizada, nt: s.nota, t: s.total, m: s.mant, reg: !!s.regalo, n: s.n, fecha, ok: (r.ok || perdida) && !fut && !(r.noLlego && !perdida) && !s.noRealizada && ligada !== "B", no: (r.noLlego && !perdida) || !!s.noRealizada, fut, ligada, z: s.zona, ultima: s.ultima });
+      g.ev.push({ pg: (VAL ? /PAGO|PAGADO|RECIBO|ANTICIPO|#\d{4}/i : /\bPAGO\b|RECIBO|ANTICIPO/i).test(e.d) || (POL && (pagosPor.get(key) ?? []).some((f) => f <= fecha && dd(f, fecha) <= 60)), nr: !!s.noRealizada, nt: s.nota, t: s.total, m: s.mant, reg: !!s.regalo, n: s.n, fecha, ok: (r.ok || perdida || (COA && !r.reagendada)) && !fut && !(r.noLlego && !perdida) && !s.noRealizada && ligada !== "B", no: (r.noLlego && !perdida) || !!s.noRealizada, fut, ligada, z: s.zona, ultima: s.ultima });
     }
   }
   const salida = [];
@@ -357,6 +357,7 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
       const estado = total && sellos >= total ? "completo" : ORI && total === 1 && totalSupuesto && !(dias.some((d) => d.fut)) ? "inactivo" : POL && !total && !prox && !g.laser && sellos >= 5 ? "inactivo" : prox || (ultFecha && (ahora - Date.parse(ultFecha)) / DIA <= 120) ? "activo" : "inactivo";
       const nombre = g.nombreFijo ? g.nombreFijo : comboInfo ? [...g.zonas].filter((z) => z.includes("COMBO")).sort((a, b) => b.length - a.length)[0] : [...g.zonas].sort((a, b) => tokens(b).size - tokens(a).size || b.length - a.length)[0];
       const conf = confianza({ dias, total, porConfirmar, tkt, conflicto, pasadas });
+      if (COA && total && sellos >= total) { conf.motivos = conf.motivos.filter((m) => !/huecos|sin cadencia|fuera de orden/.test(m)); conf.alta = conf.motivos.length === 0; } // paquete completo: las rarezas de numeración ya no cambian lo que se muestra
       if (COA && !numerados.length) { conf.motivos = conf.motivos.filter((m) => m !== "sin números"); conf.alta = conf.motivos.length === 0; } // Coapa: sin números se cuenta con las visitas del calendario
       if (COA && /FACIAL|SKIN/.test(zTxt0) && !/HIFU/.test(zTxt0)) { conf.motivos = conf.motivos.filter((m) => m !== "sin números"); conf.alta = conf.motivos.length === 0; } // Coapa: facial sin números = sesión suelta o regalo; si trae números, se revisa como cualquier paquete
       if (COA && /HIFU/.test(zTxt0)) { conf.motivos = conf.motivos.filter((m) => !/sin números|huecos|sin cadencia|fuera de orden/.test(m)); conf.alta = conf.motivos.length === 0; } // Coapa: el HIFU es de 1 o 2 sesiones separadas hasta 6 meses y casi no se numera: eso no es duda
