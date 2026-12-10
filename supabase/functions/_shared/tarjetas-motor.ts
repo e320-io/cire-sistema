@@ -90,7 +90,7 @@ function limpiarMetepec(e) {
 }
 export function armarTarjetas({ sucursal, eventos, tickets = [], clientasSis = [], paquetesSis = [], ahoraMs, hoy }) {
   const ahora = ahoraMs ?? Date.now();
-  const MET = sucursal === "Metepec", VAL = sucursal === "Valle", ORI = sucursal === "Oriente" || VAL, POL = sucursal === "Polanco" || ORI; let valoraciones = 0; // Oriente usa las reglas de Polanco + las suyas
+  const MET = sucursal === "Metepec", VAL = sucursal === "Valle", ORI = sucursal === "Oriente" || VAL, COA = sucursal === "Coapa", POL = sucursal === "Polanco" || ORI || COA; let valoraciones = 0; // Oriente usa las reglas de Polanco + las suyas
   // Polanco: una VALORACIÓN no es sesión ni paquete (evento amarillo o no: si no compró, no hay paquete).
   if (POL) { const n0 = eventos.length; eventos = eventos.filter((e) => !(/VALORAC/i.test(String(e.d ?? "") + " " + String(e.t ?? "")) && !/SESI[OÓ]N|\bSES\b/i.test(String(e.d ?? "")) && !(VAL && /\b\d{1,2}\s?(?:°|º|ª|ER|DO|RA|TA|VA|MA)(?![A-Za-z])/i.test(String(e.d ?? "") + " " + String(e.t ?? "")) && !/^\s*[^\n]*VALORACI[OÓ]N[^\n]*\n/i.test(String(e.d ?? "").split("\n").slice(0, 1).join("\n") + "\n") ))); valoraciones = n0 - eventos.length;
     // "5ta sesion de french y 1ra de axilas" (french = french bikini) y "Última de french bikini y 4 de axilas" (4 = 4ta)
@@ -245,9 +245,10 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
       const mismaZona = !zY.size || !zO.size || [...zY].some((w) => zO.has(w)); const mismoN = !nY.length || !nO.length || nO.some((n) => nY.includes(n)); // si la nueva cita trae OTRO número (la siguiente sesión), la amarilla sí se perdió
       return mismaZona && mismoN; }); };
   const norm = (x) => String(x ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
-  const limpNom = (n) => n.replace(/^(?:(?:\d+\s?(?:ER|DO|RO|TO|VO|MO|O|°)?|PRIMER|SEGUNDO|TERCER|PRIMERO)\s+PAGO\s+|VALORACI[OÓ]N\s+)/i, "").replace(/^\d{1,2}\s?(?:ta|ra|da|va|ma|er|a|o|°)?\s*(?=\p{L})/iu, "").replace(/^(?:a|er)\s+(?=\p{Lu})/u, "").replace(/[-\s]+$/, "").trim().toUpperCase();
+  const sinAc = (x) => COA ? x.normalize("NFD").replace(/\p{M}/gu, "") : x; // Coapa: Martínez = Martinez
+  const limpNom = (n) => sinAc(n).replace(/^(?:(?:\d+\s?(?:ER|DO|RO|TO|VO|MO|O|°)?|PRIMER|SEGUNDO|TERCER|PRIMERO)\s+PAGO\s+|VALORACI[OÓ]N\s+)/i, "").replace(/^\d{1,2}\s?(?:ta|ra|da|va|ma|er|a|o|°)?\s*(?=\p{L})/iu, "").replace(/^(?:a|er)\s+(?=\p{Lu})/u, "").replace(/[-\s]+$/, "").trim().toUpperCase();
   const telCnt = new Map(), telPorNombre = new Map(); // Oriente: misma clienta con otro teléfono en un evento suelto = se une al teléfono principal
-  if (ORI) { for (const e of ev) { const r = clasificar(e); if (!r.tel || !r.sesiones.length) continue; telCnt.set(r.tel, (telCnt.get(r.tel) ?? 0) + 1); const nn = limpNom(r.nombre); const m = telPorNombre.get(nn) ?? new Map(); m.set(r.tel, (m.get(r.tel) ?? 0) + 1); telPorNombre.set(nn, m); } for (const [nn, m] of telPorNombre) telPorNombre.set(nn, [...m.entries()].sort((a, b) => b[1] - a[1])[0][0]); }
+  if (ORI || COA) { for (const e of ev) { const r = clasificar(e); if (!r.tel || !r.sesiones.length) continue; telCnt.set(r.tel, (telCnt.get(r.tel) ?? 0) + 1); const nn = limpNom(r.nombre); const m = telPorNombre.get(nn) ?? new Map(); m.set(r.tel, (m.get(r.tel) ?? 0) + 1); telPorNombre.set(nn, m); } for (const [nn, m] of telPorNombre) telPorNombre.set(nn, [...m.entries()].sort((a, b) => b[1] - a[1])[0][0]); }
   const pagosTxt = new Map(); // Oriente: texto de los pagos (para leer "12 Ss" del paquete comprado)
   const vacios = new Map(); // Polanco/Oriente/Valle: citas futuras sin descripción (solo nombre y teléfono) por teléfono
   if (POL) for (const e of ev) { if (String(e.d ?? "").trim() || Date.parse(e.ini) <= ahora) continue; const t = clasificar(e).tel; if (t) vacios.set(t, [...(vacios.get(t) ?? []), e.ini.slice(0, 10)]); }
@@ -281,7 +282,7 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
     if (ORI && r.reagendada && !r.ok) continue; // 🔄 sin ✅ = la cita se movió: la sesión es la del evento nuevo
     if (ORI && /🧊/.test(e.t) && !r.ok && Date.parse(e.ini) <= ahora && r.sesiones.every((x) => x.n == null)) continue; // anticipo pendiente, sin sesión numerada y no se hizo
     let perdida = false;
-    if (AMARILLO && e.c === AMARILLO && Date.parse(e.ini) <= ahora) { // reagendada: no se cuenta, manda el evento nuevo
+    if (AMARILLO && (e.c === AMARILLO || (COA && /❌/u.test(e.t))) && Date.parse(e.ini) <= ahora) { // Coapa: la ❌ (no vino sin avisar) pierde la sesión igual que el amarillo en las demás // reagendada: no se cuenta, manda el evento nuevo
       estAmarillo.total++; const f0 = e.ini.slice(0, 10);
       if ((porClave.get(claveEv(e, r)) ?? []).some((o) => o.id !== e.id && o.fecha > f0 && dd(o.fecha, f0) <= 15)) estAmarillo.conOtraCita15d++;
       if (reagendadoCerca(e, r)) { estAmarillo.reagendadas++; continue; }
@@ -294,7 +295,7 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
     }
     const lk = r.categoria === "cita_sin_celular" ? linkDe.get(e.id) : null; let tel = r.tel, ligada = null; if (lk && lk.tier !== "C") { tel = lk.tel; ligada = lk.tier; }
     const nombre = (ORI ? r.nombre.replace(/^(?:(?:\d+\s?(?:ER|DO|RO|TO|VO|MO|O|°)?|PRIMER|SEGUNDO|TERCER|PRIMERO)\s+PAGO\s+|VALORACI[OÓ]N\s+)/i, "").replace(/^\d{1,2}\s?(?:ta|ra|da|va|ma|er|a|o|°)?\s*(?=\p{L})/iu, "").replace(/^(?:a|er)\s+(?=\p{Lu})/u, "") : r.nombre).replace(/^\d{1,2}\s?(ta|ra|da|va|ma|er|a|o|°)?(?=\p{L})/iu, "").replace(/[-\s]+$/, "").trim();
-    if (ORI && tel && (telCnt.get(tel) ?? 0) <= 1) { const alt = telPorNombre.get(nombre.toUpperCase()); if (alt && alt !== tel) tel = alt; }
+    if ((ORI || COA) && tel && (telCnt.get(tel) ?? 0) <= 1) { const alt = telPorNombre.get(sinAc(nombre).toUpperCase()); if (alt && alt !== tel) tel = alt; }
     const amiga = POL && tel && /\bAMIGA\b/i.test(e.d) && (nomsTel.get(tel)?.size ?? 0) > 1 ? "|" + (nombre.toUpperCase().split(/\s+/)[0] || "") : ""; // amiga que agenda con el celular de otra: su paquete va aparte
     const key = tel ? (MET ? claveTelMet(tel, nombre) : tel) + amiga : "N:" + nombre.toUpperCase(); const c = C.get(key) ?? { key, tel, nombre, titulos: [], gs: new Map() }; C.set(key, c);
     c.titulos.push({ f: e.ini.slice(0, 10), t: e.t.replace(/[‎‏‪-‮]/g, "") });
@@ -339,7 +340,7 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
       const pasadas = dias.filter((d) => !d.fut && !d.suelta), oks = pasadas.filter((d) => d.ok), numerados = dias.filter((d) => d.n != null && !d.suelta);
       const viejas = pasadas.filter((d) => d.n != null && !d.no && d.fecha < HOY), maxVieja = Math.max(0, ...viejas.map((d) => d.n));
       const maxOk = Math.max(0, ...oks.filter((d) => d.n != null).map((d) => d.n), maxVieja), anyMax = Math.max(0, ...numerados.map((d) => d.n)), implicado = MET || POL ? Math.max(0, ...numerados.filter((d) => d.n >= 2 && !dias.some((x) => x.n === d.n - 1 && x.fut)).map((d) => d.n - 1)) : anyMax >= 2 ? anyMax - 1 : 0; // Metepec: si la sesión anterior también está a futuro (agendaron la 6 y la 7 con anticipación) no se hizo
-      const primeraN = numerados.length ? Math.min(...numerados.map((d) => d.n)) : 1, conteo = oks.length;
+      const primeraN = numerados.length ? Math.min(...numerados.map((d) => d.n)) : 1, conteo = COA && !numerados.length ? pasadas.filter((d) => !d.no && (d.ok || d.fecha < HOY)).length : oks.length; // Coapa sin números: cada visita pasada cuenta (la ❌/amarillo ya vienen como perdida = usada)
       // total
       const zTxt = [...g.zonas].join(" "), comboInfo = [...g.zonas].map(comboDe).find(Boolean), noOcho = NO_8.test(zTxt);
       let total = totalPre2 !== totalPre ? totalPre2 : totalPre; let totalSupuesto = false; const ns0 = numerados.map((d) => d.n), repetido = ns0.length !== new Set(ns0).size, diasPas = pasadas.filter((d) => !d.no && d.fecha < HOY).length;
@@ -347,7 +348,7 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
       if (g.mant && !total && sellos >= 4) { total = 4; totalSupuesto = true; } // mantenimiento con ≥4 sesiones: casi seguro ya terminó (los totales conocidos son 1, 2 o 4)
       if (!total && /FACIAL|SKIN|HIFU|CIRE LIFT|BIENESTAR/.test(zTxt0) && !dias.some((d) => d.fut) && sellos >= 1) { total = sellos; totalSupuesto = true; }
       if (MET && !total && /FACIAL|SKIN|HIFU|CIRE LIFT|BIENESTAR/.test(zTxt0)) { total = 1; totalSupuesto = true; } // Metepec: es de 1 sesión; si fuera de 2 la descripción lo dice // facial/HIFU suelen ser de 1 sesión
-      if (ORI && !total && /FACIAL|SKIN|HIFU|CIRE LIFT|BIENESTAR/.test(zTxt0)) { total = 1; totalSupuesto = true; } // una sola sesión salvo que la descripción diga otra cosa
+      if ((ORI || COA) && !total && /FACIAL|SKIN|HIFU|CIRE LIFT|BIENESTAR/.test(zTxt0)) { total = 1; totalSupuesto = true; } // una sola sesión salvo que la descripción diga otra cosa
       if (POL && !g.laser && !total && !numerados.length && !dias.some((d) => d.fut) && oks.length) { total = oks.length; totalSupuesto = true; sellos = total; } // despigmentante/otro de una sola sesión pagada: queda completado
       if (/\bCERA\b/.test(zTxt0)) { const vis = pasadas.filter((d) => !d.no).length; total = Math.max(1, vis); totalSupuesto = true; sellos = total; } // la cera es una sesión suelta: no se venden paquetes de cera
       if (total) sellos = Math.min(sellos, total);
@@ -356,6 +357,9 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
       const estado = total && sellos >= total ? "completo" : ORI && total === 1 && totalSupuesto && !(dias.some((d) => d.fut)) ? "inactivo" : POL && !total && !prox && !g.laser && sellos >= 5 ? "inactivo" : prox || (ultFecha && (ahora - Date.parse(ultFecha)) / DIA <= 120) ? "activo" : "inactivo";
       const nombre = g.nombreFijo ? g.nombreFijo : comboInfo ? [...g.zonas].filter((z) => z.includes("COMBO")).sort((a, b) => b.length - a.length)[0] : [...g.zonas].sort((a, b) => tokens(b).size - tokens(a).size || b.length - a.length)[0];
       const conf = confianza({ dias, total, porConfirmar, tkt, conflicto, pasadas });
+      if (COA && !numerados.length) { conf.motivos = conf.motivos.filter((m) => m !== "sin números"); conf.alta = conf.motivos.length === 0; } // Coapa: sin números se cuenta con las visitas del calendario
+      if (COA && /FACIAL|SKIN/.test(zTxt0) && !/HIFU/.test(zTxt0)) { conf.motivos = conf.motivos.filter((m) => m !== "sin números"); conf.alta = conf.motivos.length === 0; } // Coapa: facial sin números = sesión suelta o regalo; si trae números, se revisa como cualquier paquete
+      if (COA && /HIFU/.test(zTxt0)) { conf.motivos = conf.motivos.filter((m) => !/sin números|huecos|sin cadencia|fuera de orden/.test(m)); conf.alta = conf.motivos.length === 0; } // Coapa: el HIFU es de 1 o 2 sesiones separadas hasta 6 meses y casi no se numera: eso no es duda
       const notas = []; if (g.nota1) notas.push(g.nota1); if (g.notaCambio) notas.push(g.notaCambio); if (dias.some((d) => d.inf)) notas.push("numeré la(s) sesión(es) anterior(es) a la primera con número"); if (dias.some((d) => d.suelta)) notas.push("hay citas de zona suelta pegadas a una sesión del combo");
       return { totalSupuesto, confianza: conf, ticket: tkt ? { fecha: tkt.fecha, servicio: tkt.servicio, total: tkt.total } : null, regalo: !!g.regalo, nombre: bonito(nombre), crudo: nombre, combo: comboInfo ? { nombre: bonito(comboInfo.nombre), incluye: comboInfo.incluye.map((x) => bonito(x)) } : null, mant: g.mant, tipo: g.mant ? "mantenimiento" : noOcho ? "otro" : g.laser ? "laser" : "otro", total, sellos, porConfirmar, estado, proxima: prox ? { fecha: prox.fecha, n: prox.n <= sellos ? sellos + 1 : prox.n } : null,
         ultima: ultFecha ?? null, variantes: [...g.zonas].filter((z) => z !== nombre).map(bonito), notas,
