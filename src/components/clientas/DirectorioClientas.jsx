@@ -16,6 +16,7 @@ const CHIPS = [
   ["upsell", "💡 Posible upsell", posibleUpsell],
   ["sin_domicilio", "Sin domicilio", (c) => c.lat == null],
   ["segura", "🛡 Seguras (no hace falta revisarlas)", (c, r) => !c.historica && (c.nivel === "estricto" || r.get(c.id)?.veredicto === "bien")],
+  ["muestra", "🎯 Muestra por validar", (c, r, m) => m.has(c.id) && !r.get(c.id)], // muestra aleatoria (tarj_muestra) para medir la confiabilidad del cálculo
   ["revisar", "Tarjeta por revisar", (c, r) => c.nivel === "revisar" && r.get(c.id)?.veredicto !== "bien"], // las que recepción ya marcó "Está bien" salen de la lista
   ["rev_pend", "↳ Sin calificar", (c, r) => c.nivel === "revisar" && !r.get(c.id)],
   ["rev_bien", "↳ ✅ Bien", (c, r) => r.get(c.id)?.veredicto === "bien"],
@@ -65,13 +66,15 @@ export default function DirectorioClientas({ filas, preset, setPreset, T, light,
   const [revs, setRevs] = useState(() => new Map()); // revisión de wallet por tarj_id (tarj_revision)
   const [errRev, setErrRev] = useState("");
   useEffect(() => { cargarRevisiones().then((r) => setRevs(new Map(r.map((x) => [x.tarj_id, x])))).catch((e) => setErrRev(/tarj_revision|schema cache/i.test(e.message || "") ? "Falta aplicar la migración 072_tarj_revision.sql en Supabase (revisión de wallets)." : e.message)); }, []);
+  const [muestra, setMuestra] = useState(() => new Set()); // ids de tarj_clientas en la muestra de validación (migración 074)
+  useEffect(() => { supabase.from("tarj_muestra").select("tarj_id").limit(2000).then(({ data }) => { if (data) setMuestra(new Set(data.map((x) => x.tarj_id))); }); }, []);
   const guardarRev = (id, fila) => setRevs((m) => new Map(m).set(id, fila));
 
-  const conteos = useMemo(() => Object.fromEntries(CHIPS.map(([k, , f]) => [k, filas.filter((c) => f(c, revs)).length])), [filas, revs]);
+  const conteos = useMemo(() => Object.fromEntries(CHIPS.map(([k, , f]) => [k, filas.filter((c) => f(c, revs, muestra)).length])), [filas, revs, muestra]);
   const lista = useMemo(() => {
     const f = CHIPS.find(([k]) => k === preset)?.[2] || (() => true);
     const nq = norm(q).trim();
-    const out = filas.filter((c) => f(c, revs)).filter((c) => !nq || norm([c.nombre, c.telefono, c.email, c.colonia, c.alcaldia, ...paqActivos(c).map((p) => p.nombre)].join(" ")).includes(nq));
+    const out = filas.filter((c) => f(c, revs, muestra)).filter((c) => !nq || norm([c.nombre, c.telefono, c.email, c.colonia, c.alcaldia, ...paqActivos(c).map((p) => p.nombre)].join(" ")).includes(nq));
     const val = {
       nombre: (c) => norm(nombreLimpio(c.nombre)), sucursal: (c) => c.sucursal_nombre, zona: (c) => norm(zonaDe(c)) || null, correo: (c) => (c.email || "").toLowerCase() || null,
       paquetes: (c) => minRestantes(c), proxima: (c) => c.proxima_cita || null,
@@ -83,7 +86,7 @@ export default function DirectorioClientas({ filas, preset, setPreset, T, light,
       if (B == null) return -1;
       return (typeof A === "number" ? A - B : String(A).localeCompare(String(B), "es")) * orden.dir;
     });
-  }, [filas, preset, q, orden, revs]);
+  }, [filas, preset, q, orden, revs, muestra]);
 
   useEffect(() => { setPag(0); }, [preset, q, orden, filas]);
   const pages = Math.max(1, Math.ceil(lista.length / POR_PAGINA));
