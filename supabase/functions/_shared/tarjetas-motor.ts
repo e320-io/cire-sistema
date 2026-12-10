@@ -4,7 +4,12 @@
 // Las reglas del negocio están documentadas en docs/calendario-clasificador.md y en la memoria del proyecto.
 import { clasificar as clasificarBase, UP } from "./calendario-clasificador.ts";
 const cacheClas = new WeakMap(); // el mismo evento se clasifica ~7 veces: se guarda el resultado (la función tiene límite de CPU)
-const clasificar = (e) => { let r = cacheClas.get(e); if (!r) { r = clasificarBase(e); cacheClas.set(e, r); } return r; };
+const cambioPaq = (e) => { // "Cambió el rostro a combo axilas": el pago es del paquete nuevo, no del que decía el título
+  const m = /CAMBI[OÓ]\s+(?:EL\s+|LA\s+)?[A-ZÁÉÍÓÚ]+\s+A\s+((?:COMBO\s+)+[A-ZÁÉÍÓÚ]+)/i.exec(e.d || ""); if (!m) return e;
+  const zona = m[1].replace(/(?:COMBO\s+)+/i, "COMBO "); const l = e.d.split("\n"); const l0 = l[0].replace(/^.*?(?=\s+pago\b)/i, zona);
+  return l0 === l[0] ? e : { ...e, d: [l0, ...l.slice(1)].join("\n") };
+};
+const clasificar = (e) => { let r = cacheClas.get(e); if (!r) { r = clasificarBase(cambioPaq(e)); cacheClas.set(e, r); } return r; };
 const DIA = 864e5;
 let ENLACE_ESTRICTO = false;
 const Enlace = (() => {
@@ -101,6 +106,7 @@ export function armarTarjetas({ sucursal, eventos, tickets = [], clientasSis = [
   // ---- 1) enlace por nombre de las citas sin celular ----
   const evC = eventos.map((e, i) => ({ e, i, r: clasificar(e) }));
   const POOL = Enlace.armarPool(evC, clientasSis.filter((c) => c.sucursal_nombre === sucursal), paquetesSis.filter((p) => p.sucursal_nombre === sucursal));
+  const nomsTel = new Map(); if (POL) for (const e of eventos) { const r = clasificar(e); const f = r.tel && r.nombre ? r.nombre.toUpperCase().replace(/[^A-ZÁÉÍÓÚÑ ]/g, " ").trim().split(/\s+/)[0] : ""; if (f) { if (!nomsTel.has(r.tel)) nomsTel.set(r.tel, new Set()); nomsTel.get(r.tel).add(f); } } // celulares usados por más de un nombre (amiga que agenda con el de otra)
   const linkDe = new Map(); const sospechosas = new Set(); const corte120 = new Date(ahora - 120 * DIA).toISOString().slice(0, 10);
   for (const { e, i, r } of evC) { if (r.categoria !== "cita_sin_celular") continue;
     const c = Enlace.resolver(POOL, r.nombre, e.ini.slice(0, 10), r.sesiones.map((x) => x.zona), r.sesiones.map((x) => x.n).filter((n) => n != null));
@@ -260,7 +266,7 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
       r = { ...r, sesiones: r.sesiones.map((x) => ({ ...x, zona: /\bCERA\b/.test(x.zona) ? x.zona : x.zona + " CERA" })) };
     }
     // Todas las sucursales: primera sesión agendada sin anticipo/pago (sin 💰/🧾 y sin ✅) = todavía no compró, no hay paquete
-    if (!r.ok && /ANTICIPO PENDIENTE|A[UÚ]N NO DA ANTICIPO|PENDIENTE DE PAGO|NO HA PAGADO/i.test(e.d) && !/[💰🧾]/u.test(e.t) && r.sesiones.every((x) => x.n == null || x.n === 1)) continue;
+    if (!r.ok && /ANTICIPO PENDIENTE|PENDIENTE (?:DE )?ANTICIPO|A[UÚ]N NO DA ANTICIPO|PENDIENTE DE PAGO|NO HA PAGADO/i.test(e.d) && !/[💰🧾]/u.test(e.t) && r.sesiones.every((x) => x.n == null || x.n === 1)) continue;
     // Combo clearance: el evento de pago ("dio $3000 recibo") es la compra, no una sesión
     if (POL && /CLEAR[AE]NCE/i.test(e.d) && r.sesiones.every((x) => x.n == null) && !/SESI[OÓ]N|\bSES\b/i.test(e.d)) continue;
     if (VAL) {
@@ -269,7 +275,7 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
       if (/^\s*[^\p{L}]*(?:\d+\s?(?:ER|DO|RO|TO|VO|MO|O|°)?|PRIMER|SEGUNDO|TERCER|PRIMERO)\s+PAGO\b/iu.test(tt)) continue; // evento solo de pago parcial
       if (pasado && sinN && !ceraEv) { const m = dd0.match(/\$\s?(\d[\d,]*)/); if (m && +m[1].replace(/,/g, "") <= 400) continue; } // cobro chico sin número = cera / servicio suelto
       if (pasado && !r.ok && (/🧊/.test(tt) || /PAGO PENDIENTE/i.test(dd0))) continue; // anticipo/pago pendiente y no se hizo
-      if (pasado && sinN && /PAGO PENDIENTE|ANTICIPO PENDIENTE/i.test(dd0)) continue;
+      if (pasado && sinN && /PAGO PENDIENTE|ANTICIPO PENDIENTE|PENDIENTE (?:DE )?ANTICIPO/i.test(dd0)) continue;
       if (e.c === "5" && /CITA ABIER/i.test(dd0)) continue; // la sesión no se hizo: queda con cita abierta
     }
     if (ORI && r.reagendada && !r.ok) continue; // 🔄 sin ✅ = la cita se movió: la sesión es la del evento nuevo
@@ -282,14 +288,15 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
       // Polanco: amarillo sin número de sesión (ej. "Paga paquete") o de una 1ª sesión con anticipo pendiente = no vino y no hay paquete
       if (/COMPRAR[AÁ]/i.test(e.d) && r.sesiones.every((x) => x.n == null && !x.ultima)) continue; // amarillo sin sesión numerada ("comprará mantenimiento"): no vino y no hay paquete (todas las sucursales)
       if (MET && r.sesiones.every((x) => x.n == null && !x.ultima)) continue; // idem: amarillo sin número de sesión no genera paquete (Polanco/Oriente/Valle ya lo tenían)
-      if (/ANTICIPO PENDIENTE|A[UÚ]N NO DA ANTICIPO|A[UÚ]N NO (?:HA )?PAGA|NO HA PAGADO|PENDIENTE DE PAGO/i.test(e.d) && !/[💰🧾]/u.test(e.t)) continue; // amarillo sin anticipo/pago: no vino y no hay paquete (todas las sucursales)
-      if (POL && (/ANTICIPO PENDIENTE|A[UÚ]N NO|NO HA PAGADO|PENDIENTE DE PAGO|SESI[OÓ]N GRATIS|SESION GRATIS/i.test(e.d) || r.sesiones.every((x) => x.n == null && !x.ultima))) continue;
+      if (/ANTICIPO PENDIENTE|PENDIENTE (?:DE )?ANTICIPO|A[UÚ]N NO DA ANTICIPO|A[UÚ]N NO (?:HA )?PAGA|NO HA PAGADO|PENDIENTE DE PAGO/i.test(e.d) && !/[💰🧾]/u.test(e.t)) continue; // amarillo sin anticipo/pago: no vino y no hay paquete (todas las sucursales)
+      if (POL && (/ANTICIPO PENDIENTE|PENDIENTE (?:DE )?ANTICIPO|A[UÚ]N NO|NO HA PAGADO|PENDIENTE DE PAGO|SESI[OÓ]N GRATIS|SESION GRATIS/i.test(e.d) || r.sesiones.every((x) => x.n == null && !x.ultima))) continue;
       estAmarillo.perdidas++; perdida = true;
     }
     const lk = r.categoria === "cita_sin_celular" ? linkDe.get(e.id) : null; let tel = r.tel, ligada = null; if (lk && lk.tier !== "C") { tel = lk.tel; ligada = lk.tier; }
     const nombre = (ORI ? r.nombre.replace(/^(?:(?:\d+\s?(?:ER|DO|RO|TO|VO|MO|O|°)?|PRIMER|SEGUNDO|TERCER|PRIMERO)\s+PAGO\s+|VALORACI[OÓ]N\s+)/i, "").replace(/^\d{1,2}\s?(?:ta|ra|da|va|ma|er|a|o|°)?\s*(?=\p{L})/iu, "").replace(/^(?:a|er)\s+(?=\p{Lu})/u, "") : r.nombre).replace(/^\d{1,2}\s?(ta|ra|da|va|ma|er|a|o|°)?(?=\p{L})/iu, "").replace(/[-\s]+$/, "").trim();
     if (ORI && tel && (telCnt.get(tel) ?? 0) <= 1) { const alt = telPorNombre.get(nombre.toUpperCase()); if (alt && alt !== tel) tel = alt; }
-    const key = tel ? (MET ? claveTelMet(tel, nombre) : tel) : "N:" + nombre.toUpperCase(); const c = C.get(key) ?? { key, tel, nombre, titulos: [], gs: new Map() }; C.set(key, c);
+    const amiga = POL && tel && /\bAMIGA\b/i.test(e.d) && (nomsTel.get(tel)?.size ?? 0) > 1 ? "|" + (nombre.toUpperCase().split(/\s+/)[0] || "") : ""; // amiga que agenda con el celular de otra: su paquete va aparte
+    const key = tel ? (MET ? claveTelMet(tel, nombre) : tel) + amiga : "N:" + nombre.toUpperCase(); const c = C.get(key) ?? { key, tel, nombre, titulos: [], gs: new Map() }; C.set(key, c);
     c.titulos.push({ f: e.ini.slice(0, 10), t: e.t.replace(/[‎‏‪-‮]/g, "") });
     const fecha = e.ini.slice(0, 10), fut = Date.parse(e.ini) > ahora;
     const nMant = new Set(r.sesiones.filter((s) => s.mant && s.n != null).map((s) => s.n)); const cm = tel ? compraMant.get(tel) : null;
@@ -350,7 +357,7 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
       const nombre = g.nombreFijo ? g.nombreFijo : comboInfo ? [...g.zonas].filter((z) => z.includes("COMBO")).sort((a, b) => b.length - a.length)[0] : [...g.zonas].sort((a, b) => tokens(b).size - tokens(a).size || b.length - a.length)[0];
       const conf = confianza({ dias, total, porConfirmar, tkt, conflicto, pasadas });
       const notas = []; if (g.nota1) notas.push(g.nota1); if (g.notaCambio) notas.push(g.notaCambio); if (dias.some((d) => d.inf)) notas.push("numeré la(s) sesión(es) anterior(es) a la primera con número"); if (dias.some((d) => d.suelta)) notas.push("hay citas de zona suelta pegadas a una sesión del combo");
-      return { totalSupuesto, confianza: conf, ticket: tkt ? { fecha: tkt.fecha, servicio: tkt.servicio, total: tkt.total } : null, regalo: !!g.regalo, nombre: bonito(nombre), crudo: nombre, combo: comboInfo ? { nombre: bonito(comboInfo.nombre), incluye: comboInfo.incluye.map((x) => bonito(x)) } : null, mant: g.mant, tipo: g.mant ? "mantenimiento" : noOcho ? "otro" : g.laser ? "laser" : "otro", total, sellos, porConfirmar, estado, proxima: prox ? { fecha: prox.fecha, n: prox.n } : null,
+      return { totalSupuesto, confianza: conf, ticket: tkt ? { fecha: tkt.fecha, servicio: tkt.servicio, total: tkt.total } : null, regalo: !!g.regalo, nombre: bonito(nombre), crudo: nombre, combo: comboInfo ? { nombre: bonito(comboInfo.nombre), incluye: comboInfo.incluye.map((x) => bonito(x)) } : null, mant: g.mant, tipo: g.mant ? "mantenimiento" : noOcho ? "otro" : g.laser ? "laser" : "otro", total, sellos, porConfirmar, estado, proxima: prox ? { fecha: prox.fecha, n: prox.n <= sellos ? sellos + 1 : prox.n } : null,
         ultima: ultFecha ?? null, variantes: [...g.zonas].filter((z) => z !== nombre).map(bonito), notas,
         leyendas: dias.filter((d) => d.nt).map((d) => ({ fecha: d.fecha, texto: d.nt })), sesiones: dias.map((d) => ({ fecha: d.fecha, n: d.n, inf: d.inf, ok: d.ok, no: d.no, fut: d.fut, suelta: d.suelta, zonas: d.zonas.map(bonito), ligada: d.ligada })) };
     });
