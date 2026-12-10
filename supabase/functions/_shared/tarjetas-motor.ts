@@ -2,7 +2,9 @@
 // Motor de tarjetas de lealtad: de eventos de Google Calendar a paquetes por clienta (con confianza y grupo estricto).
 // Portado SIN CAMBIOS DE LÓGICA del prototipo validado por Fer (tandas y controles, nov-2026). Funciones puras: sin red ni archivos.
 // Las reglas del negocio están documentadas en docs/calendario-clasificador.md y en la memoria del proyecto.
-import { clasificar, UP } from "./calendario-clasificador.ts";
+import { clasificar as clasificarBase, UP } from "./calendario-clasificador.ts";
+const cacheClas = new WeakMap(); // el mismo evento se clasifica ~7 veces: se guarda el resultado (la función tiene límite de CPU)
+const clasificar = (e) => { let r = cacheClas.get(e); if (!r) { r = clasificarBase(e); cacheClas.set(e, r); } return r; };
 const DIA = 864e5;
 let ENLACE_ESTRICTO = false;
 const Enlace = (() => {
