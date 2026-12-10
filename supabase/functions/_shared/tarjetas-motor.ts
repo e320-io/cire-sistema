@@ -90,7 +90,7 @@ function limpiarMetepec(e) {
 }
 export function armarTarjetas({ sucursal, eventos, tickets = [], clientasSis = [], paquetesSis = [], ahoraMs, hoy }) {
   const ahora = ahoraMs ?? Date.now();
-  const MET = sucursal === "Metepec", VAL = sucursal === "Valle", ORI = sucursal === "Oriente" || VAL, POL = sucursal === "Polanco" || ORI; let valoraciones = 0; // Oriente usa las reglas de Polanco + las suyas
+  const MET = sucursal === "Metepec", VAL = sucursal === "Valle", ORI = sucursal === "Oriente" || VAL, COA = sucursal === "Coapa", POL = sucursal === "Polanco" || ORI || COA; let valoraciones = 0; // Oriente usa las reglas de Polanco + las suyas
   // Polanco: una VALORACIÓN no es sesión ni paquete (evento amarillo o no: si no compró, no hay paquete).
   if (POL) { const n0 = eventos.length; eventos = eventos.filter((e) => !(/VALORAC/i.test(String(e.d ?? "") + " " + String(e.t ?? "")) && !/SESI[OÓ]N|\bSES\b/i.test(String(e.d ?? "")) && !(VAL && /\b\d{1,2}\s?(?:°|º|ª|ER|DO|RA|TA|VA|MA)(?![A-Za-z])/i.test(String(e.d ?? "") + " " + String(e.t ?? "")) && !/^\s*[^\n]*VALORACI[OÓ]N[^\n]*\n/i.test(String(e.d ?? "").split("\n").slice(0, 1).join("\n") + "\n") ))); valoraciones = n0 - eventos.length;
     // "5ta sesion de french y 1ra de axilas" (french = french bikini) y "Última de french bikini y 4 de axilas" (4 = 4ta)
@@ -281,7 +281,7 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
     if (ORI && r.reagendada && !r.ok) continue; // 🔄 sin ✅ = la cita se movió: la sesión es la del evento nuevo
     if (ORI && /🧊/.test(e.t) && !r.ok && Date.parse(e.ini) <= ahora && r.sesiones.every((x) => x.n == null)) continue; // anticipo pendiente, sin sesión numerada y no se hizo
     let perdida = false;
-    if (AMARILLO && e.c === AMARILLO && Date.parse(e.ini) <= ahora) { // reagendada: no se cuenta, manda el evento nuevo
+    if (AMARILLO && (e.c === AMARILLO || (COA && /❌/u.test(e.t))) && Date.parse(e.ini) <= ahora) { // Coapa: la ❌ (no vino sin avisar) pierde la sesión igual que el amarillo en las demás // reagendada: no se cuenta, manda el evento nuevo
       estAmarillo.total++; const f0 = e.ini.slice(0, 10);
       if ((porClave.get(claveEv(e, r)) ?? []).some((o) => o.id !== e.id && o.fecha > f0 && dd(o.fecha, f0) <= 15)) estAmarillo.conOtraCita15d++;
       if (reagendadoCerca(e, r)) { estAmarillo.reagendadas++; continue; }
