@@ -120,7 +120,8 @@ const cerro = (G) => { const L = [...G.ev].sort((a, b) => a.fecha.localeCompare(
 const nuevoDespues = (A, B) => { const d = cerro(A); return !!d && B.ev.some((y) => y.n != null && y.n < 8 && y.fecha > d); }; // sesiones bajas DESPUÉS de una S8 = paquete nuevo
 const minF = (G) => G.ev.map((e) => e.fecha).sort()[0], maxF = (G) => G.ev.map((e) => e.fecha).sort().pop(), mxN = (G) => Math.max(0, ...G.ev.map((e) => e.n ?? 0)), mnN = (G) => Math.min(99, ...G.ev.filter((e) => e.n != null).map((e) => e.n));
 const nuevoPaqPol = (A, B) => POL && B.ev.some((e) => e.pg) && ((mxN(A) >= 6 && mnN(B) <= 2 && minF(A) < minF(B)) || (maxF(A) < minF(B) && dd(maxF(A), minF(B)) > 21 && mnN(B) < mxN(A)) || (cerro(A) && minF(B) > cerro(A) && dd(cerro(A), minF(B)) > 21)); // Polanco: el número vuelve a bajar, o empieza algo >3 semanas después de cerrar (S8 / última) = otro paquete // Polanco: el número vuelve a bajar tras >3 semanas = otro paquete
-const compat = (A, B) => { if (familia(A) !== familia(B)) return false; if (nuevoPaqPol(A, B) || nuevoPaqPol(B, A)) return false; if (nuevoDespues(A, B) || nuevoDespues(B, A)) return false; if (!!A.mant !== !!B.mant) return false; if (A.total && B.total && A.total !== B.total) return false; for (const x of A.ev) for (const y of B.ev) if (x.n != null && y.n != null && x.n === y.n && !x.fut && !y.fut && dd(x.fecha, y.fecha) > 20) return false; return true; };
+const esCeraG = (G) => [...G.zonas].some((z) => /\bCERA\b/.test(z));
+const compat = (A, B) => { if (familia(A) !== familia(B)) return false; if (esCeraG(A) !== esCeraG(B)) return false; if (nuevoPaqPol(A, B) || nuevoPaqPol(B, A)) return false; if (nuevoDespues(A, B) || nuevoDespues(B, A)) return false; if (!!A.mant !== !!B.mant) return false; if (A.total && B.total && A.total !== B.total) return false; for (const x of A.ev) for (const y of B.ev) if (x.n != null && y.n != null && x.n === y.n && !x.fut && !y.fut && dd(x.fecha, y.fecha) > 20) return false; return true; };
 const nums = (G) => [...new Set(G.ev.map((e) => e.n).filter((n) => n != null))].sort((a, b) => a - b);
 const contiguo = (n) => n.length > 0 && n[n.length - 1] - n[0] + 1 === n.length;
 // Una sesión numerada baja (<8) DESPUÉS de una S8 de la misma zona = otro paquete (ej. recompra o mantenimiento): se parte en ciclos.
@@ -246,21 +247,25 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
   if (ORI) for (const e of ev) { if (/RECIBO|PAGO/i.test(e.d)) { const r = clasificar(e); const k = claveEv(e, r); pagosTxt.set(k, [...(pagosTxt.get(k) ?? []), { f: e.ini.slice(0, 10), d: norm(e.d) }]); } }
   if (POL) for (const e of ev) { const r = clasificar(e); if (r.categoria === "pago" || (!r.sesiones.length && /PAGO|RECIBO/i.test(e.d))) { const k = claveEv(e, r); pagosPor.set(k, [...(pagosPor.get(k) ?? []), e.ini.slice(0, 10)]); } }
   for (const e of ev) {
-    const r = clasificar(e); if (!r.sesiones.length || !["sesion", "cita_sin_celular"].includes(r.categoria)) continue;
+    let r = clasificar(e); if (!r.sesiones.length || !["sesion", "cita_sin_celular"].includes(r.categoria)) continue;
     // Oriente: cera y facial suelto (una sola sesión, no hay paquetes) no generan tarjeta
-    if (ORI && Date.parse(e.ini) <= ahora && r.sesiones.every((x) => x.n == null) && (/\bCERA\b/i.test(e.d) || /^\s*FACIAL\b/i.test(e.d))) continue;
+    if (ORI && Date.parse(e.ini) <= ahora && r.sesiones.every((x) => x.n == null) && /^\s*FACIAL\b/i.test(e.d)) continue;
     if (ORI && /VINO A (PAGAR|LIQUIDAR)/i.test(e.d) && r.sesiones.every((x) => x.n == null)) continue; // visita solo a pagar: no es sesión
+    // Todas las sucursales: cera sin número de sesión = una sola sesión, nunca paquete. Si se hizo/pagó queda como paquete COMPLETADO ("Axilas cera"); si no vino (amarillo), es futura o no se cobró, no cuenta.
+    const ceraEv = r.sesiones.every((x) => x.n == null) && /\bCERA\b/i.test(e.t + " " + e.d);
+    if (ceraEv) {
+      if (e.c === "5" || Date.parse(e.ini) > ahora || (!r.ok && !/[💰🧾]/u.test(e.t) && !/\$\s?\d/.test(e.d))) continue;
+      r = { ...r, sesiones: r.sesiones.map((x) => ({ ...x, zona: /\bCERA\b/.test(x.zona) ? x.zona : x.zona + " CERA" })) };
+    }
     if (VAL) {
       const tt = String(e.t ?? ""), dd0 = String(e.d ?? ""), pasado = Date.parse(e.ini) <= ahora, sinN = r.sesiones.every((x) => x.n == null);
       if (/CAPACITACI[OÓ]N/i.test(tt)) continue; // capacitación / modelo de entrenamiento: no es clienta
       if (/^\s*[^\p{L}]*(?:\d+\s?(?:ER|DO|RO|TO|VO|MO|O|°)?|PRIMER|SEGUNDO|TERCER|PRIMERO)\s+PAGO\b/iu.test(tt)) continue; // evento solo de pago parcial
-      if (pasado && sinN) { const m = dd0.match(/\$\s?(\d[\d,]*)/); if (m && +m[1].replace(/,/g, "") <= 400) continue; } // cobro chico sin número = cera / servicio suelto
+      if (pasado && sinN && !ceraEv) { const m = dd0.match(/\$\s?(\d[\d,]*)/); if (m && +m[1].replace(/,/g, "") <= 400) continue; } // cobro chico sin número = cera / servicio suelto
       if (pasado && !r.ok && (/🧊/.test(tt) || /PAGO PENDIENTE/i.test(dd0))) continue; // anticipo/pago pendiente y no se hizo
       if (pasado && sinN && /PAGO PENDIENTE|ANTICIPO PENDIENTE/i.test(dd0)) continue;
       if (e.c === "5" && /CITA ABIER/i.test(dd0)) continue; // la sesión no se hizo: queda con cita abierta
     }
-    // Todas las sucursales: "AXILAS CERA" / "CERA SEXY BIKINI" sin número de sesión = cera, una sola sesión (no se venden paquetes de cera)
-    if (r.sesiones.every((x) => x.n == null) && /\bCERA\b/i.test(e.t + " " + e.d)) continue;
     if (ORI && r.reagendada && !r.ok) continue; // 🔄 sin ✅ = la cita se movió: la sesión es la del evento nuevo
     if (ORI && /🧊/.test(e.t) && !r.ok && Date.parse(e.ini) <= ahora && r.sesiones.every((x) => x.n == null)) continue; // anticipo pendiente, sin sesión numerada y no se hizo
     let perdida = false;
@@ -271,6 +276,7 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
       // Polanco: amarillo sin número de sesión (ej. "Paga paquete") o de una 1ª sesión con anticipo pendiente = no vino y no hay paquete
       if (/COMPRAR[AÁ]/i.test(e.d) && r.sesiones.every((x) => x.n == null && !x.ultima)) continue; // amarillo sin sesión numerada ("comprará mantenimiento"): no vino y no hay paquete (todas las sucursales)
       if (MET && r.sesiones.every((x) => x.n == null && !x.ultima)) continue; // idem: amarillo sin número de sesión no genera paquete (Polanco/Oriente/Valle ya lo tenían)
+      if (/ANTICIPO PENDIENTE|A[UÚ]N NO DA ANTICIPO|A[UÚ]N NO (?:HA )?PAGA|NO HA PAGADO|PENDIENTE DE PAGO/i.test(e.d) && !/[💰🧾]/u.test(e.t)) continue; // amarillo sin anticipo/pago: no vino y no hay paquete (todas las sucursales)
       if (POL && (/ANTICIPO PENDIENTE|A[UÚ]N NO|NO HA PAGADO|PENDIENTE DE PAGO|SESI[OÓ]N GRATIS|SESION GRATIS/i.test(e.d) || r.sesiones.every((x) => x.n == null && !x.ultima))) continue;
       estAmarillo.perdidas++; perdida = true;
     }
@@ -329,7 +335,7 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
       if (!total && /FACIAL|SKIN|HIFU|CIRE LIFT|BIENESTAR/.test(zTxt0) && !dias.some((d) => d.fut) && sellos >= 1) { total = sellos; totalSupuesto = true; }
       if (MET && !total && /FACIAL|SKIN|HIFU|CIRE LIFT|BIENESTAR/.test(zTxt0)) { total = 1; totalSupuesto = true; } // Metepec: es de 1 sesión; si fuera de 2 la descripción lo dice // facial/HIFU suelen ser de 1 sesión
       if (ORI && !total && /FACIAL|SKIN|HIFU|CIRE LIFT|BIENESTAR/.test(zTxt0)) { total = 1; totalSupuesto = true; } // una sola sesión salvo que la descripción diga otra cosa
-      if (POL && /CERA/.test(zTxt0)) { total = 1; totalSupuesto = true; if (pasadas.some((d) => !d.no)) sellos = 1; } // la cera es una sesión suelta: no se venden paquetes de cera
+      if (/\bCERA\b/.test(zTxt0)) { const vis = pasadas.filter((d) => !d.no).length; total = Math.max(1, vis); totalSupuesto = true; sellos = total; } // la cera es una sesión suelta: no se venden paquetes de cera
       if (total) sellos = Math.min(sellos, total);
       const ultPas = [...pasadas].reverse().find((d) => d.n != null); const porConfirmar = ultPas && ultPas.n > sellos && !ultPas.ok ? { n: ultPas.n, fecha: ultPas.fecha } : null;
       const prox = dias.filter((d) => d.fut && !(MET && d.suelta)).sort((a, b) => a.fecha.localeCompare(b.fecha))[0]; const ultFecha = pasadas.map((d) => d.fecha).sort().pop();
@@ -344,7 +350,7 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
     if (VAL && paquetes.length > 1) { // un paquete que ya está englobado en otro más amplio (zona incluida y mismas fechas) es duplicado
       const tk = (p) => { const w = new Set(norm([p.crudo, ...p.variantes].join(" ")).split(/[^A-Z]+/).filter((x) => x.length > 2)); if ([...w].some((x) => ["BRAZILIAN", "FRENCH", "SEXY", "BASICO"].includes(x))) w.add("BIKINI"); return w; };
       const fechas = (p) => p.sesiones.filter((d) => !d.suelta).map((d) => d.fecha);
-      const cubre = (Q, P) => { const a = tk(Q), b = tk(P); const cc = a.has("CUERPO") && a.has("COMPLETO") && ![...b].some((x) => /ROSTRO|FACIAL|HIFU|MOLDEO|CIRE|RADIOFRECUENCIA|DESPIGMENTANTE|ABDOMEN|BIGOTE/.test(x)); if (!cc && !(b.size && [...b].every((x) => a.has(x)) && a.size > b.size)) return false; const fq = fechas(Q).sort(), fp = fechas(P).filter((f) => f <= HOY); if (!fq.length || !fp.length) return false; return fp.filter((f) => f >= fq[0] && f <= fq[fq.length - 1]).length >= Math.ceil(fp.length * 0.6); };
+      const cubre = (Q, P) => { const a = tk(Q), b = tk(P); if (a.has("CERA") !== b.has("CERA")) return false; const cc = a.has("CUERPO") && a.has("COMPLETO") && ![...b].some((x) => /ROSTRO|FACIAL|HIFU|MOLDEO|CIRE|RADIOFRECUENCIA|DESPIGMENTANTE|ABDOMEN|BIGOTE/.test(x)); if (!cc && !(b.size && [...b].every((x) => a.has(x)) && a.size > b.size)) return false; const fq = fechas(Q).sort(), fp = fechas(P).filter((f) => f <= HOY); if (!fq.length || !fp.length) return false; return fp.filter((f) => f >= fq[0] && f <= fq[fq.length - 1]).length >= Math.ceil(fp.length * 0.6); };
       const quitar = new Set(); for (const P of paquetes) if (!P.mant && paquetes.some((Q) => Q !== P && !Q.mant && !quitar.has(Q) && cubre(Q, P))) quitar.add(P);
       if (quitar.size) for (let i = paquetes.length - 1; i >= 0; i--) if (quitar.has(paquetes[i])) paquetes.splice(i, 1);
     }
