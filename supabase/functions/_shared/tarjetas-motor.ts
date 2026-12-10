@@ -257,8 +257,8 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
       if (pasado && sinN && /PAGO PENDIENTE|ANTICIPO PENDIENTE/i.test(dd0)) continue;
       if (e.c === "5" && /CITA ABIER/i.test(dd0)) continue; // la sesión no se hizo: queda con cita abierta
     }
-    // Metepec: "AXILAS CERA" / "CERA SEXY BIKINI" sin número de sesión = cera, una sola sesión (no se venden paquetes de cera)
-    if (MET && r.sesiones.every((x) => x.n == null) && /\bCERA\b/i.test(e.t + " " + e.d)) continue;
+    // Todas las sucursales: "AXILAS CERA" / "CERA SEXY BIKINI" sin número de sesión = cera, una sola sesión (no se venden paquetes de cera)
+    if (r.sesiones.every((x) => x.n == null) && /\bCERA\b/i.test(e.t + " " + e.d)) continue;
     if (ORI && r.reagendada && !r.ok) continue; // 🔄 sin ✅ = la cita se movió: la sesión es la del evento nuevo
     if (ORI && /🧊/.test(e.t) && !r.ok && Date.parse(e.ini) <= ahora && r.sesiones.every((x) => x.n == null)) continue; // anticipo pendiente, sin sesión numerada y no se hizo
     let perdida = false;
@@ -267,7 +267,8 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
       if ((porClave.get(claveEv(e, r)) ?? []).some((o) => o.id !== e.id && o.fecha > f0 && dd(o.fecha, f0) <= 15)) estAmarillo.conOtraCita15d++;
       if (reagendadoCerca(e, r)) { estAmarillo.reagendadas++; continue; }
       // Polanco: amarillo sin número de sesión (ej. "Paga paquete") o de una 1ª sesión con anticipo pendiente = no vino y no hay paquete
-      if (MET && /COMPRAR[AÁ]|A[UÚ]N NO|NO HA PAGADO|PENDIENTE DE PAGO/i.test(e.d) && r.sesiones.every((x) => x.n == null && !x.ultima)) continue; // amarillo sin sesión numerada ("comprará mantenimiento"): no vino y no hay paquete
+      if (/COMPRAR[AÁ]/i.test(e.d) && r.sesiones.every((x) => x.n == null && !x.ultima)) continue; // amarillo sin sesión numerada ("comprará mantenimiento"): no vino y no hay paquete (todas las sucursales)
+      if (MET && r.sesiones.every((x) => x.n == null && !x.ultima)) continue; // idem: amarillo sin número de sesión no genera paquete (Polanco/Oriente/Valle ya lo tenían)
       if (POL && (/ANTICIPO PENDIENTE|A[UÚ]N NO|NO HA PAGADO|PENDIENTE DE PAGO|SESI[OÓ]N GRATIS|SESION GRATIS/i.test(e.d) || r.sesiones.every((x) => x.n == null && !x.ultima))) continue;
       estAmarillo.perdidas++; perdida = true;
     }
