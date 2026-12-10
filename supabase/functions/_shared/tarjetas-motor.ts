@@ -271,6 +271,7 @@ const NO_8 = /HIFU|MOLDEO|FACIAL|DESPIGMENT|SKIN|PDRN|LIPOLASER|BABY CLEAN|RFF|C
       // Polanco: amarillo sin número de sesión (ej. "Paga paquete") o de una 1ª sesión con anticipo pendiente = no vino y no hay paquete
       if (/COMPRAR[AÁ]/i.test(e.d) && r.sesiones.every((x) => x.n == null && !x.ultima)) continue; // amarillo sin sesión numerada ("comprará mantenimiento"): no vino y no hay paquete (todas las sucursales)
       if (MET && r.sesiones.every((x) => x.n == null && !x.ultima)) continue; // idem: amarillo sin número de sesión no genera paquete (Polanco/Oriente/Valle ya lo tenían)
+      if (/ANTICIPO PENDIENTE|A[UÚ]N NO DA ANTICIPO|A[UÚ]N NO (?:HA )?PAGA|NO HA PAGADO|PENDIENTE DE PAGO/i.test(e.d) && !/[💰🧾]/u.test(e.t)) continue; // amarillo sin anticipo/pago: no vino y no hay paquete (todas las sucursales)
       if (POL && (/ANTICIPO PENDIENTE|A[UÚ]N NO|NO HA PAGADO|PENDIENTE DE PAGO|SESI[OÓ]N GRATIS|SESION GRATIS/i.test(e.d) || r.sesiones.every((x) => x.n == null && !x.ultima))) continue;
       estAmarillo.perdidas++; perdida = true;
     }
