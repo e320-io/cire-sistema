@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
 import { useT } from "../../lib/theme.jsx";
 import { apiOpiniones, slugDeNombre, urlOpinion } from "../../lib/opiniones.js";
+import { cartelPng } from "../../lib/cartelOpiniones.js";
 
 // Tab "Opiniones" del sistema: QR por sucursal (descargable/imprimible), resumen de calificaciones y las
 // opiniones privadas (1 a 4 estrellas) para atenderlas. Datos vía edge function `opiniones` (usuario + hash).
@@ -12,23 +13,6 @@ const fechaCorta = (iso) => new Date(iso).toLocaleString("es-MX", { day: "numeri
 const colorCal = (n) => (n >= 5 ? "#10b981" : n >= 4 ? "#84cc16" : n === 3 ? "#f59e0b" : "#ef4444");
 
 const descargar = (href, nombre) => { const a = document.createElement("a"); a.href = href; a.download = nombre; a.click(); };
-
-// Cartel con QR listo para imprimir: nombre de sucursal + QR grande + leyenda.
-async function cartelPng(s) {
-  const qr = await QRCode.toDataURL(urlOpinion(s.slug), { width: 900, margin: 1, errorCorrectionLevel: "M" });
-  const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = qr; });
-  const c = document.createElement("canvas"); c.width = 1200; c.height = 1700;
-  const g = c.getContext("2d");
-  g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
-  g.fillStyle = "#0B5F5E"; g.textAlign = "center";
-  g.font = "600 110px Poppins, system-ui, sans-serif"; g.fillText("CIRE", 600, 170);
-  g.font = "500 34px Poppins, system-ui, sans-serif"; g.fillText("ARTE EN DEPILACIÓN", 600, 225);
-  g.font = "800 88px Poppins, system-ui, sans-serif"; g.fillText("¿Cómo fue", 600, 410); g.fillText("tu experiencia?", 600, 510);
-  g.drawImage(img, 150, 580, 900, 900);
-  g.font = "600 46px Poppins, system-ui, sans-serif"; g.fillText("Escanea y cuéntanos en 10 segundos", 600, 1560);
-  g.font = "500 40px Poppins, system-ui, sans-serif"; g.fillText(`Sucursal ${s.nombre}`, 600, 1630);
-  return c.toDataURL("image/png");
-}
 
 function TarjetaSucursal({ s, ops, T, onGuardado }) {
   const [qr, setQr] = useState("");
@@ -50,7 +34,7 @@ function TarjetaSucursal({ s, ops, T, onGuardado }) {
     catch (e) { setMsg(e.message); }
     setGuardando(false);
   };
-  const cartel = async () => descargar(await cartelPng(s), `cartel-opiniones-${s.slug}.png`);
+  const cartel = async () => descargar(await cartelPng(s, urlOpinion(s.slug)), `cartel-opiniones-${s.slug}.png`);
   const caja = { background: T.cardBg, border: `1px solid ${T.cardBdr}`, borderRadius: 14, padding: 16 };
 
   return (
