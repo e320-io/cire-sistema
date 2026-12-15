@@ -3,7 +3,7 @@ import { C, S, cap, fechaLarga, partes, Pasos, Calendario } from "./ui.jsx";
 import CierreCita from "./CierreCita.jsx";
 
 // Flujo "Reagendar mi cita": nombre + celular -> su cita -> nuevo día/hora (misma duración) -> confirmar.
-export default function Reagendar({ api, sucursal, info, onVolver, setErr }) {
+export default function Reagendar({ api, sucursal, info, onVolver, setErr, equipo = false }) {
   const [paso, setPaso] = useState("buscar"); // buscar | citas | horarios | listo
   const [nombre, setNombre] = useState("");
   const [tel, setTel] = useState("");
@@ -15,6 +15,7 @@ export default function Reagendar({ api, sucursal, info, onVolver, setErr }) {
   const [hora, setHora] = useState("");
   const [cargando, setCargando] = useState(false);
   const [nuevo, setNuevo] = useState(null);
+  const [minimo, setMinimo] = useState(null);
 
   const correr = async (fn) => { setErr(""); setCargando(true); try { await fn(); } catch (e) { setErr(e.message); } setCargando(false); };
   const credenciales = { nombre, telefono: tel };
@@ -23,7 +24,8 @@ export default function Reagendar({ api, sucursal, info, onVolver, setErr }) {
   const elegirCita = (c) => correr(async () => {
     const j = await api("disponibilidad", { ...credenciales, eventId: c.id });
     const fechas = Object.keys(j.dias);
-    if (!fechas.length) throw new Error("No hay horarios disponibles en los próximos días. Escríbenos por WhatsApp.");
+    if (!fechas.length) throw new Error(j.minimo ? `No hay horarios libres a partir del ${fechaLarga(j.minimo)} (deben pasar ${j.semanas} semanas desde la última sesión).` : "No hay horarios disponibles en los próximos días. Escríbenos por WhatsApp.");
+    setMinimo(j.minimo ? { f: j.minimo, ultima: j.ultima, semanas: j.semanas } : null);
     setCita(c); setDias(j.dias); setDia(fechas[0]); setMes(fechas[0].slice(0, 7)); setHora(""); setPaso("horarios");
   });
   const confirmar = () => correr(async () => {
@@ -81,6 +83,7 @@ export default function Reagendar({ api, sucursal, info, onVolver, setErr }) {
           <div style={S.pildora}>
             <span style={{ opacity: 0.85 }}>Tu cita actual:</span> <b>{cap(fechaLarga(cita.fecha))} · {cita.hora}</b> ({cita.duracionMin} min)
           </div>
+          {minimo && <div style={{ ...S.pildora, fontSize: 13 }}>Deben pasar {minimo.semanas} semanas desde la última sesión ({fechaLarga(minimo.ultima)}): puedes reagendar desde el <b>{fechaLarga(minimo.f)}</b>.</div>}
           <div style={S.tarjeta}>
             <div style={{ fontWeight: 800, fontSize: 18, color: C.verde, marginBottom: 12 }}>Elige el nuevo día</div>
             <Calendario dias={dias} dia={dia} mes={mes} setMes={setMes} onPick={(d) => { setDia(d); setHora(""); }} />
@@ -90,10 +93,10 @@ export default function Reagendar({ api, sucursal, info, onVolver, setErr }) {
               {(dias[dia] || []).map((h) => <button key={h} style={S.hora(h === hora)} onClick={() => setHora(h)}>{h}</button>)}
             </div>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 10, color: C.sobre, fontWeight: 600, fontSize: 13, lineHeight: 1.35, margin: "0 4px 16px" }}>
+          {!equipo && <div style={{ display: "flex", alignItems: "center", gap: 10, color: C.sobre, fontWeight: 600, fontSize: 13, lineHeight: 1.35, margin: "0 4px 16px" }}>
             <span style={{ background: C.rosa, borderRadius: 12, padding: "6px 10px", fontWeight: 800, fontSize: 12, flex: "0 0 auto" }}>OJO</span>
             Solo puedes reagendar una vez. Después de confirmar, cualquier otro cambio será por WhatsApp.
-          </div>
+          </div>}
           <button style={S.boton(!!hora && !cargando)} disabled={!hora || cargando} onClick={confirmar}>
             {cargando ? "Confirmando…" : hora ? `Confirmar ${cap(fechaLarga(dia))} · ${hora}` : "Elige una hora"}
           </button>

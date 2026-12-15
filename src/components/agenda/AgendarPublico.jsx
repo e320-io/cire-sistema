@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { C, S, FONT, Loto, Pin, Titulo, crearApi, estiloTema } from "./ui.jsx";
+import { C, S, FONT, Pin, Titulo, crearApi, estiloTema } from "./ui.jsx";
+import LogoCire from "./LogoCire.jsx";
 import Reagendar from "./Reagendar.jsx";
 import AgendarNueva from "./AgendarNueva.jsx";
+import AgendarSiguienteClienta from "./AgendarSiguienteClienta.jsx";
 import { RetomarApartado, leerPendiente } from "./AseguraLugar.jsx";
 
 // Página pública:
@@ -9,14 +11,29 @@ import { RetomarApartado, leerPendiente } from "./AseguraLugar.jsx";
 //   /agendar/<sucursal> -> "Agendar mi cita" (nueva) o "Reagendar mi cita"
 // Toda la lógica vive en la edge function agenda-publica; aquí solo hay UI. Look & feel = piezas de campaña de CIRE.
 
+const tokenUrl = () => ((location.search.match(/[?&]t=([0-9a-fA-F-]{36})/) || [])[1] || "").toLowerCase();
 const slugUrl = () => (location.pathname.match(/^\/agendar\/([^/]+)/) || [])[1] || "";
+
+// Compra en la tienda en línea (ciredepilacion.com/tienda): llega con ?nombre=&tel=&zonas=&regalo=&total=&pago=&folio=&vence=&firma=
+// para que la clienta solo elija servicio, día y hora. La firma la valida agenda-publica.
+const leerCompra = () => {
+  const q = new URLSearchParams(location.search);
+  const nombre = q.get("nombre") || "", tel = (q.get("tel") || "").replace(/\D/g, "");
+  if (!nombre || tel.length !== 10) return null;
+  return {
+    nombre, tel, zonas: q.get("zonas") || "", regalo: q.get("regalo") || "", total: q.get("total") || "", pago: q.get("pago") || "",
+    folio: q.get("folio") || "", vence: q.get("vence") || "", firma: q.get("firma") || "",
+  };
+};
 
 export default function AgendarPublico() {
   const [slug, setSlug] = useState(slugUrl());
   const [info, setInfo] = useState(null); // { nombre, direccion, mapsUrl, estacionamiento }
   const sucursal = info?.nombre || "";
   const [lista, setLista] = useState(null);
-  const [modo, setModo] = useState("inicio"); // inicio | nueva | reagendar | asegurar
+  const [compra] = useState(leerCompra);
+  // Compra en la tienda: abre directo en "Agendar mi primera cita".
+  const [modo, setModo] = useState(() => (compra && slugUrl() ? "nueva" : "inicio")); // inicio | nueva | reagendar | asegurar | siguiente
   const [titulo2, setTitulo2] = useState("");
   const pendiente = slug ? leerPendiente(slug) : null; // anticipo sin comprobante (se guardó en este dispositivo)
   const [err, setErr] = useState("");
@@ -39,7 +56,7 @@ export default function AgendarPublico() {
   const volver = () => { setModo("inicio"); setErr(""); };
   const sinSlug = !slug;
 
-  const titulo = (titulo2 === "asegura" || modo === "asegurar") ? <>Asegura<br />tu lugar</> : modo === "nueva" ? <>Agenda<br />tu cita</> : modo === "reagendar" ? <>Reagenda<br />tu cita</> : <>Agenda tu<br />cita en CIRE</>;
+  const titulo = (titulo2 === "asegura" || modo === "asegurar") ? <>Asegura<br />tu lugar</> : modo === "nueva" ? <>Agenda<br />tu cita</> : modo === "siguiente" ? <>Tu siguiente<br />sesión</> : modo === "reagendar" ? <>Reagenda<br />tu cita</> : <>Agenda tu<br />cita en CIRE</>;
 
   const opcion = (emoji, titulo, texto, onClick, resaltada) => (
     <button onClick={onClick} style={{ ...S.tarjeta, display: "flex", alignItems: "center", gap: 14, width: "100%", textAlign: "left", border: "none", cursor: "pointer", fontFamily: FONT, padding: "18px 20px", background: resaltada ? C.verde : "#fff" }}>
@@ -59,10 +76,8 @@ export default function AgendarPublico() {
       </div>
 
       <div style={S.caja}>
-        <div style={{ textAlign: "center", color: C.sobre, marginBottom: 22, textShadow: "0 1px 8px rgba(var(--c-sombra),.3)" }}>
-          <div style={{ fontSize: 9, letterSpacing: "0.32em", fontWeight: 500, marginBottom: 2 }}>ARTE EN DEPILACIÓN</div>
-          <Loto />
-          <div style={{ fontSize: 34, fontWeight: 600, letterSpacing: "0.04em", lineHeight: 1, marginTop: 2 }}>CIRE</div>
+        <div style={{ textAlign: "center", color: C.sobre, marginBottom: 12, filter: "drop-shadow(0 2px 8px rgba(var(--c-sombra),.25))" }}>
+          <LogoCire size={170} />
         </div>
 
         <Titulo>{sinSlug ? <>Elige tu<br />sucursal</> : titulo}</Titulo>
@@ -74,7 +89,7 @@ export default function AgendarPublico() {
               <div style={{ fontSize: 20, fontWeight: 800, color: C.verde, lineHeight: 1.1 }}>Sucursal {sucursal}</div>
               <div style={{ fontSize: 13, color: C.suave }}>Agenda en línea</div>
             </div>
-            <button style={{ ...S.link, padding: 4, fontSize: 12 }} onClick={() => { history.pushState(null, "", "/agendar"); setSlug(""); setInfo(null); setModo("inicio"); setErr(""); }}>Cambiar</button>
+            <button style={{ ...S.link, color: C.verde, padding: 4, fontSize: 12 }} onClick={() => { history.pushState(null, "", "/agendar"); setSlug(""); setInfo(null); setModo("inicio"); setErr(""); }}>Cambiar</button>
           </div>
         )}
 
@@ -105,13 +120,15 @@ export default function AgendarPublico() {
                 </span>
               </button>
             )}
-            {opcion("✨", "Agendar mi cita", "Elige tu servicio, día y hora", () => { setErr(""); setModo("nueva"); }, true)}
+            {opcion("✨", "Agendar mi primera cita", "Es mi primera vez: elige tu servicio, día y hora", () => { setErr(""); setModo("nueva"); }, true)}
             {opcion("🔁", "Reagendar mi cita", "Ya tengo cita y quiero cambiarla", () => { setErr(""); setModo("reagendar"); })}
+            {opcion("🪪", "Tengo un paquete y no he agendado mi siguiente sesión", "Agenda aquí tu siguiente sesión", () => { setErr(""); setModo("siguiente"); })}
           </>
         )}
 
-        {!sinSlug && sucursal && modo === "nueva" && <AgendarNueva key={slug} api={api} slug={slug} sucursal={sucursal} info={info} onVolver={() => { volver(); setTitulo2(""); }} setErr={setErr} setTitulo={setTitulo2} />}
+        {!sinSlug && sucursal && modo === "nueva" && <AgendarNueva key={slug} api={api} slug={slug} sucursal={sucursal} info={info} compra={compra} onVolver={() => { volver(); setTitulo2(""); }} setErr={setErr} setTitulo={setTitulo2} />}
         {!sinSlug && sucursal && modo === "asegurar" && pendiente && <RetomarApartado api={api} sucursal={sucursal} info={info} pendiente={pendiente} setErr={setErr} onSalir={volver} />}
+        {!sinSlug && sucursal && modo === "siguiente" && <AgendarSiguienteClienta key={slug} token={tokenUrl() || undefined} slug={slug} onVolver={volver} setErr={setErr} />}
         {!sinSlug && sucursal && modo === "reagendar" && <Reagendar key={slug} api={api} sucursal={sucursal} info={info} onVolver={volver} setErr={setErr} />}
 
         {/* Pie en todas las pantallas */}

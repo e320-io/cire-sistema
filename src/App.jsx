@@ -3,13 +3,25 @@ import * as pdfjsLib from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
 import { SUPABASE_URL, SUPABASE_KEY, META_TOKEN, META_ACCOUNT, CLAUDE_KEY, supabase, BOT_SB_URL, BOT_SB_KEY, BOT_API_URL, botSB } from "./lib/supabase.js";
 import { ThemeCtx, mkT, useT } from "./lib/theme.jsx";
+import CerrarSesion from "./components/lealtad/CerrarSesion.jsx";
+import EscanerTarjeta from "./components/lealtad/EscanerTarjeta.jsx";
+import HoyRecepcion from "./components/lealtad/HoyRecepcion.jsx";
+import BotonTarjetaClienta from "./components/lealtad/BotonTarjetaClienta.jsx";
+import { setCredencialesLealtad, tokenDe } from "./lib/lealtad.js";
 import { USUARIOS, SUCURSALES_NAMES, COLORES, TERMINALES_DEFAULT, netoTarjeta, fmt, fmtN, cdmx, hoy, ayer, normName, mesLabel, defaultMes, MESES_ES, puedeEditarCatalogo } from "./lib/constantes.js";
+import PanelOpiniones from "./components/opiniones/PanelOpiniones.jsx";
+import { setCredencialesOpiniones } from "./lib/opiniones.js";
+import ListaEsperaPanel, { EsperaDashboard } from "./components/agenda/ListaEsperaPanel.jsx";
+import { setCredencialesEspera, apiEspera, slugSucursal } from "./lib/espera.js";
+import { PREFIJO_SISTEMA, rutaLimpia } from "./lib/dominios.js";
 import EstadoFinanciero from "./components/finanzas/EstadoFinanciero.jsx";
 import ResumenFinanciero from "./components/finanzas/ResumenFinanciero.jsx";
 import MetaAdsBudget from "./components/finanzas/MetaAdsBudget.jsx";
 import MensajesDiarios from "./components/finanzas/MensajesDiarios.jsx";
 import VentasDiaMes from "./components/finanzas/VentasDiaMes.jsx";
 import ServicioPorAnio from "./components/finanzas/ServicioPorAnio.jsx";
+import ClientasTab from "./components/clientas/ClientasTab.jsx";
+import AnunciosTab from "./components/anuncios/AnunciosTab.jsx";
 import { leerMeta, esRemarketing, repartoRemarketing } from "./lib/metaCuentas.js";
 import RendimientoMeta from "./components/meta/RendimientoMeta.jsx";
 import RegistrarVentaRecepcion from "./components/meta/RegistrarVentaRecepcion.jsx";
@@ -498,6 +510,7 @@ function FichaClienta({clientaId,session,onClose,isAdmin=false}){
         {paquetes.some(p=>p.activo)&&<button onClick={abrirAgendarSig} style={{fontSize:"12px",padding:"8px 18px",borderRadius:"10px",border:`1px solid ${prox?"rgba(16,185,129,0.4)":"rgba(16,185,129,0.7)"}`,background:prox?"rgba(16,185,129,0.08)":"rgba(16,185,129,0.15)",color:"#10b981",cursor:"pointer",fontWeight:600,fontFamily:"inherit"}}>＋ Agendar sesión</button>}
         <button onClick={()=>{setSesExtraMotivo("");setFechaSesExtra("");setHoraSesExtra("");setModalSesExtra(true);}} style={{fontSize:"12px",padding:"8px 18px",borderRadius:"10px",border:"1px solid rgba(245,158,11,0.45)",background:"rgba(245,158,11,0.08)",color:"#f59e0b",cursor:"pointer",fontWeight:600,fontFamily:"inherit"}}>＋ Sesión extra</button>
         <button className="btn-ghost" onClick={abrirEdit} style={{fontSize:"12px",borderColor:"rgba(39,33,232,0.4)",color:"#a5b4fc",padding:"8px 18px"}}>✏ Editar ficha</button>
+        <BotonTarjetaClienta clienta={clienta}/>
       </div>
 
       {/* HEADER CLIENTE */}
@@ -509,7 +522,13 @@ function FichaClienta({clientaId,session,onClose,isAdmin=false}){
             {clienta.telefono&&<span>📱 {clienta.telefono}</span>}
             {clienta.fecha_nacimiento&&<span>🎂 {new Date(clienta.fecha_nacimiento+"T12:00:00").toLocaleDateString("es-MX",{day:"numeric",month:"short",year:"numeric"})}</span>}
             {clienta.como_nos_conocio&&<span>📣 {clienta.como_nos_conocio}</span>}
+            {clienta.email&&<span>✉️ {clienta.email}</span>}
+            {clienta.direccion&&<span>🏠 {clienta.direccion}</span>}
           </div>
+          {(clienta.tickets_papel?.length>0||clienta.promo_papel)&&<div style={{display:"flex",gap:"16px",fontSize:"13px",color:T.muted,flexWrap:"wrap",marginBottom:"4px"}}>
+            {clienta.tickets_papel?.length>0&&<span>🧾 {clienta.tickets_papel.map(t=>"T-"+t).join(", ")}</span>}
+            {clienta.promo_papel&&<span>🏷 {clienta.promo_papel}</span>}
+          </div>}
           <div style={{fontSize:"12px",color:T.sub}}>Desde {new Date(clienta.created_at).toLocaleDateString("es-MX",{month:"short",year:"numeric"})} · {clienta.sucursal_nombre}</div>
         </div>
       </div>
@@ -2282,6 +2301,9 @@ function POS({session,onSwitchSucursal,isAdmin,tema="dark",toggleTema=()=>{}}){
   const sessionRec=session.sucursalesRecepcion
     ?{...session,...(USUARIOS.find(u=>u.nombre===sucursalRecepNombre&&u.rol==="sucursal")||{id:session.id,nombre:session.nombre,color:session.color})}
     :session;
+  // Lista de espera de la agenda en línea: conteo de pendientes de la sucursal activa (punto rojo en la pestaña "Espera")
+  const[esperaPend,setEsperaPend]=useState(0);
+  useEffect(()=>{let vivo=true;const cargar=async()=>{try{const j=await apiEspera("conteo",{slug:slugSucursal(sessionRec.nombre)});if(vivo)setEsperaPend(j.pendientes||0);}catch(e){/* sin sesión todavía: se reintenta */}};const t0=setTimeout(cargar,1500);const t=setInterval(cargar,45000);return()=>{vivo=false;clearTimeout(t0);clearInterval(t);};},[sessionRec.nombre]);
   const[view,setView]=useState("pos");const[carrito,setCarrito]=useState([]);const[filtro,setFiltro]=useState("Todos");const[busq,setBusq]=useState("");
   const[tipoTicket,setTipoTicket]=useState("nueva"); // "nueva" | "recompra"
   const[clientaSel,setClientaSel]=useState(null);const[busqCli,setBusqCli]=useState("");const[cliResults,setCliResults]=useState([]);
@@ -2509,10 +2531,11 @@ function POS({session,onSwitchSucursal,isAdmin,tema="dark",toggleTema=()=>{}}){
           <div style={{fontSize:"18px",fontWeight:700,letterSpacing:"4px"}}>CIRE</div><div style={{width:"1px",height:"18px",background:light?"rgba(0,0,0,0.1)":"rgba(255,255,255,0.1)"}}/>
           <div style={{display:"flex",alignItems:"center",gap:"8px"}}><div style={{width:"8px",height:"8px",borderRadius:"50%",background:session.color}}/><div style={{fontSize:"13px",color:light?"rgba(26,31,60,0.45)":T.sub,fontWeight:300}}>{session.nombre}</div></div>
           <div style={{display:"flex"}}>
-            {["pos","agenda","confirmar","clientas","historial","preventa","ajustes","bot",...(session.id===1?["reparar"]:[])].filter(v=>!(v==="bot"&&session.noBot)).map(v=><div key={v} className="nav-tab" style={{borderBottomColor:view===v?"#2721E8":"transparent",color:view===v?(light?"#1a1f3c":"#fff"):(light?"rgba(26,31,60,0.45)":T.sub),position:"relative"}}
+            {["pos","agenda","confirmar","clientas","historial","preventa","espera","ajustes",...(puedeEditarCatalogo(session)?["catalogo"]:[]),"bot",...(session.id===1?["reparar"]:[])].filter(v=>!(v==="bot"&&session.noBot)).map(v=><div key={v} className="nav-tab" style={{borderBottomColor:view===v?"#2721E8":"transparent",color:view===v?(light?"#1a1f3c":"#fff"):(light?"rgba(26,31,60,0.45)":T.sub),position:"relative"}}
               onClick={()=>{logActividad(session,`pos:vista`,v);setView(v);setFichaId(null);if(v==="historial"){const hoyStr=hoy();setHistorialFecha(hoyStr);cargarT(session.id,hoyStr);}if(v==="clientas")cargarCli("");}}>
               {v==="agenda"&&notifDatos.length>0&&<span style={{position:"absolute",top:"6px",right:"6px",background:"#f59e0b",color:"#000",fontSize:"9px",fontWeight:800,borderRadius:"50%",width:"16px",height:"16px",display:"flex",alignItems:"center",justifyContent:"center",lineHeight:1}}>{notifDatos.length}</span>}
-              {v==="pos"?"Punto de Venta":v==="agenda"?"📅 Agenda":v==="confirmar"?"📲 Confirmar":v==="clientas"?"👤 Clientas":v==="preventa"?"🔥 Preventa":v==="ajustes"?"⚙ Ajustes":v==="bot"?"💬 Bot WhatsApp":v==="reparar"?"🔧 Reparar":"Historial"}</div>)}
+              {v==="espera"&&esperaPend>0&&<span style={{position:"absolute",top:"6px",right:"6px",background:"#ef4444",color:"#fff",fontSize:"9px",fontWeight:800,borderRadius:"50%",width:"16px",height:"16px",display:"flex",alignItems:"center",justifyContent:"center",lineHeight:1}}>{esperaPend}</span>}
+              {v==="pos"?"Punto de Venta":v==="agenda"?"📅 Agenda":v==="confirmar"?"📲 Confirmar":v==="clientas"?"👤 Clientas":v==="preventa"?"🔥 Preventa":v==="espera"?"⏳ Espera":v==="ajustes"?"⚙ Ajustes":v==="catalogo"?"🏷 Catálogo":v==="bot"?"💬 Bot WhatsApp":v==="reparar"?"🔧 Reparar":"Historial"}</div>)}
           </div>
         </div>
         <div style={{display:"flex",alignItems:"center",gap:"12px"}}>
@@ -2541,10 +2564,11 @@ function POS({session,onSwitchSucursal,isAdmin,tema="dark",toggleTema=()=>{}}){
           </div>)}
         </div>}
       </div>}
-      {session.sucursalesRecepcion&&(view==="agenda"||view==="confirmar")&&<div style={{display:"flex",gap:"6px",padding:"8px 20px",borderBottom:`1px solid ${light?"rgba(0,0,0,0.07)":"rgba(255,255,255,0.06)"}`,background:light?"rgba(255,255,255,0.95)":"rgba(0,0,0,0.3)",flexShrink:0,flexWrap:"wrap"}}>
+      {session.sucursalesRecepcion&&(view==="agenda"||view==="confirmar"||view==="espera")&&<div style={{display:"flex",gap:"6px",padding:"8px 20px",borderBottom:`1px solid ${light?"rgba(0,0,0,0.07)":"rgba(255,255,255,0.06)"}`,background:light?"rgba(255,255,255,0.95)":"rgba(0,0,0,0.3)",flexShrink:0,flexWrap:"wrap"}}>
         {session.sucursalesRecepcion.map(s=>{const c=COLORES[s]||"#49B8D3";return<button key={s} onClick={()=>setSucursalRecepNombre(s)} style={{padding:"4px 14px",borderRadius:"20px",border:`1px solid ${sucursalRecepNombre===s?c:"rgba(255,255,255,0.1)"}`,background:sucursalRecepNombre===s?`${c}22`:"transparent",color:sucursalRecepNombre===s?c:T.faint,fontSize:"11px",fontWeight:600,cursor:"pointer",fontFamily:"'Albert Sans',sans-serif"}}>{s}</button>;})}
       </div>}
       {view==="agenda"&&<AgendaCalendar key={`ag-${sessionRec.id}`} session={sessionRec} isAdmin={isAdmin} onVerFicha={id=>{setFichaId(id);setView("clientas");}}/>}
+      {view==="espera"&&<ListaEsperaPanel key={`es-${sessionRec.id}`} sucursal={sessionRec.nombre} onCambio={setEsperaPend}/>}
       {view==="preventa"&&<PreventaView key="pv" session={session} isAdmin={isAdmin} onVerFicha={id=>{setFichaId(id);setView("clientas");}}/>}
       {view==="reparar"&&<div style={{flex:1,overflowY:"auto",padding:"20px 24px"}}><div className="glass" style={{padding:"0",overflow:"hidden"}}><RepararImport sucursalId={session.id} sucursalNombre={session.nombre}/></div></div>}
 
@@ -2568,6 +2592,7 @@ function POS({session,onSwitchSucursal,isAdmin,tema="dark",toggleTema=()=>{}}){
         </div>)}
 
       {view==="ajustes"&&<AjustesTerminales session={session}/>}
+      {view==="catalogo"&&puedeEditarCatalogo(session)&&<CatalogoAdmin session={session}/>}
       {view==="confirmar"&&<ConfirmacionesManana session={sessionRec}/>}
       {view==="bot"&&<div style={{flex:1,padding:"16px 20px",display:"flex",flexDirection:"column",minHeight:0,overflow:"hidden"}}><BotWhatsApp session={session}/></div>}
 
@@ -5808,7 +5833,7 @@ function PreventaDashboard({sucursalesFiltro,session}){
 function Dashboard({session=null,onLogout,sucursalesFiltro=null,sucursalesPropias=null,tema="dark",toggleTema=()=>{}}){
   const{light,T,acc}=useT();
   useCSSInjection();
-  const[tab,setTab]=useState("resumen");
+  const[tab,setTab]=useState(()=>{const t=new URLSearchParams(location.search).get("tab");return t==="opiniones"?"opiniones":"resumen";}); // /?tab=opiniones abre directo el tab (enlace del aviso de WhatsApp)
   const[metaSub,setMetaSub]=useState("resumen"); // sub-tab de Meta Ads: resumen | rendimiento
   const tabInicioRef=useRef(Date.now());
   const tabPrevRef=useRef("resumen");
@@ -6371,7 +6396,7 @@ function Dashboard({session=null,onLogout,sucursalesFiltro=null,sucursalesPropia
   const esSocia=!!sucursalesFiltro&&!sucursalesPropias;
   const esAdmin=!sucursalesFiltro&&!sucursalesPropias;
   const esDuenaGeneral=!!sucursalesPropias;
-  const tabsBase=(esSocia?["resumen","sucursales","servicios","meta","finanzas","preventa","bot"]:esAdmin?["resumen","sucursales","servicios","meta","pos","catalogo","finanzas","importar","reparar","analitica","usuarios","preventa","bot"]:["resumen","sucursales","servicios","meta","pos","catalogo","finanzas","preventa","bot"]).filter(t=>!(t==="bot"&&session?.noBot)).filter(t=>!(t==="catalogo"&&!puedeEditarCatalogo(session)));
+  const tabsBase=(esSocia?["resumen","sucursales","servicios","meta","anuncios","finanzas","clientas","opiniones","espera","preventa","bot"]:esAdmin?["resumen","sucursales","servicios","meta","anuncios","pos","catalogo","finanzas","clientas","opiniones","espera","importar","reparar","analitica","usuarios","preventa","bot"]:["resumen","sucursales","servicios","meta","pos","catalogo","finanzas","clientas","opiniones","espera","preventa","bot"]).filter(t=>!(t==="bot"&&session?.noBot)).filter(t=>!(t==="catalogo"&&!puedeEditarCatalogo(session)));
   const TABS_DASH=esSocia&&session?.tabsExtra?[...tabsBase,...session.tabsExtra.filter(t=>t!=="zettle"&&!tabsBase.includes(t))]:tabsBase;
   const USUARIOS_DASH=filtro?USUARIOS.filter(u=>u.rol==="sucursal"&&filtro.includes(u.nombre)):USUARIOS.filter(u=>u.rol==="sucursal");
 
@@ -6491,7 +6516,7 @@ function Dashboard({session=null,onLogout,sucursalesFiltro=null,sucursalesPropia
         </div>
         {/* Fila 2: tabs */}
         <div style={{padding:"0 24px",display:"flex",borderTop:`1px solid ${light?"rgba(0,0,0,0.05)":"rgba(255,255,255,0.04)"}`,overflowX:"auto",scrollbarWidth:"none",msOverflowStyle:"none"}}>
-          {TABS_DASH.map(t=>{const labels={resumen:["📊","Resumen"],sucursales:["🏪","Sucursales"],servicios:["🪒","Servicios"],meta:["📣","Meta Ads"],pos:["🖥","POS"],catalogo:["🏷","Catálogo"],finanzas:["💰","Finanzas"],importar:["📥","Importar"],reparar:["🔧","Reparar"],analitica:["🔬","Analítica"],usuarios:["🔑","Usuarios"],preventa:["🔥","Preventa"],bot:["💬","Bot WhatsApp"]};const[ico,lbl]=labels[t]||["",t];return<div key={t} className={`tab-dash${tab===t?" active":""}`} style={{borderBottomColor:tab===t?"#2721E8":"transparent",fontSize:"12px",padding:"10px 16px"}} onClick={()=>setTab(t)}><span style={{fontSize:"13px"}}>{ico}</span><span>{lbl}</span></div>;})}
+          {TABS_DASH.map(t=>{const labels={resumen:["📊","Resumen"],sucursales:["🏪","Sucursales"],servicios:["🪒","Servicios"],meta:["📣","Meta Ads"],anuncios:["🎯","Anuncios"],pos:["🖥","POS"],catalogo:["🏷","Catálogo"],finanzas:["💰","Finanzas"],clientas:["🗺","Clientas"],opiniones:["⭐","Opiniones"],espera:["⏳","Espera"],importar:["📥","Importar"],reparar:["🔧","Reparar"],analitica:["🔬","Analítica"],usuarios:["🔑","Usuarios"],preventa:["🔥","Preventa"],bot:["💬","Bot WhatsApp"]};const[ico,lbl]=labels[t]||["",t];return<div key={t} className={`tab-dash${tab===t?" active":""}`} style={{borderBottomColor:tab===t?"#2721E8":"transparent",fontSize:"12px",padding:"10px 16px"}} onClick={()=>setTab(t)}><span style={{fontSize:"13px"}}>{ico}</span><span>{lbl}</span></div>;})}
         </div>
       </div>
 
@@ -6598,7 +6623,7 @@ function Dashboard({session=null,onLogout,sucursalesFiltro=null,sucursalesPropia
             })}
           </div>
 
-          <VentasDiaMes mesY={mesY} mesM={mesM} hoy={hoy()}/>
+          <VentasDiaMes mesY={mesY} mesM={mesM} hoy={hoy()} historial={historialMensual}/>
 
           <ServicioPorAnio mesY={mesY} mesM={mesM}/>
 
@@ -6904,6 +6929,12 @@ function Dashboard({session=null,onLogout,sucursalesFiltro=null,sucursalesPropia
         {/* ═══ VER POS ═══ */}
         {tab==="pos"&&<div style={{display:"flex",flexDirection:"column",gap:"16px"}}><div style={{fontSize:"11px",letterSpacing:"2px",color:T.sub}}>SELECCIONA SUCURSAL</div><div style={{display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:"14px"}}>{USUARIOS_DASH.map(s=><div key={s.id} className="glass" style={{padding:"24px 20px",cursor:"pointer",borderColor:`${s.color}44`,textAlign:"center"}} onClick={()=>setPosSuc(s)} onMouseEnter={e=>e.currentTarget.style.borderColor=s.color} onMouseLeave={e=>e.currentTarget.style.borderColor=`${s.color}44`}><div style={{width:"40px",height:"40px",borderRadius:"12px",background:`${s.color}22`,border:`1px solid ${s.color}44`,margin:"0 auto 12px",display:"flex",alignItems:"center",justifyContent:"center",fontSize:"18px"}}>🖥</div><div style={{fontSize:"15px",fontWeight:700,marginBottom:"4px"}}>{s.nombre}</div><div style={{fontSize:"11px",color:T.sub}}>Ver POS →</div></div>)}</div></div>}
 
+        {/* ═══ CLIENTAS (mapa, lista, zonas y ventas ligadas) ═══ */}
+        {/* ═══ ANUNCIOS (qué creativos traen clientas y ventas) ═══ */}
+        {tab==="anuncios"&&<AnunciosTab/>}
+
+        {tab==="clientas"&&<ClientasTab sucNames={sucNames} usuario={session?.usuario}/>}
+
         {/* ═══ FINANZAS ═══ */}
         {tab==="finanzas"&&<EstadoFinanciero
           sucursalesFiltro={sucursalesFiltro}
@@ -6924,6 +6955,8 @@ function Dashboard({session=null,onLogout,sucursalesFiltro=null,sucursalesPropia
         />}
 
         {/* ═══ PREVENTA ═══ */}
+        {tab==="opiniones"&&<PanelOpiniones sucursalesFiltro={filtro}/>}
+        {tab==="espera"&&<EsperaDashboard sucursales={USUARIOS_DASH.map(u=>u.nombre)}/>}
         {tab==="preventa"&&<PreventaDashboard sucursalesFiltro={sucursalesFiltro} session={session}/>}
 
         {/* ═══ BANNER "DESCUBRE LO NUEVO" ═══ */}
@@ -7574,6 +7607,13 @@ export default function App(){
   const[err,setErr]=useState("");const[loading,setLoading]=useState(false);
   const[showForgot,setShowForgot]=useState(false);
   const[mustChange,setMustChange]=useState(false);
+  // Tarjeta de lealtad: token del QR escaneado (también si abrieron /sello/<token> y tuvieron que iniciar sesión)
+  const[tokenSello,setTokenSello]=useState(()=>/^\/sello\//.test(rutaLimpia())?tokenDe(rutaLimpia()):null);
+  // Se fijan durante el render (no en un efecto): los hijos (p. ej. la pantalla de cerrar sesión abierta desde un enlace /sello/...) piden datos en su propio efecto, que corre ANTES que el del padre.
+  setCredencialesLealtad(session?.usuario,supaUser?.password_hash);setCredencialesOpiniones(session?.usuario,supaUser?.password_hash);setCredencialesEspera(session?.usuario,supaUser?.password_hash);
+  const[verHoy,setVerHoy]=useState(()=>rutaLimpia()==="/hoy");
+  const cerrarHoy=()=>{setVerHoy(false);if(rutaLimpia()==="/hoy")history.replaceState(null,"",PREFIJO_SISTEMA||"/");};
+  const cerrarSello=()=>{setTokenSello(null);if(/^\/sello\//.test(rutaLimpia()))history.replaceState(null,"",PREFIJO_SISTEMA||"/");};
 
   async function login(){
     if(!user.trim()||!pass){setErr("Completa usuario y contraseña");return;}
@@ -7652,5 +7692,6 @@ export default function App(){
     content=<><POS session={session} onSwitchSucursal={logout} isAdmin={false} tema={tema} toggleTema={toggleTema}/><AsistenteVirtual session={session}/></>;
   }
 
-  return <ThemeCtx.Provider value={{light,acc}}>{content}</ThemeCtx.Provider>;
+  const hayTarjeta=session&&!mustChange;
+  return <ThemeCtx.Provider value={{light,acc}}>{content}{hayTarjeta&&<EscanerTarjeta onToken={setTokenSello} onHoy={()=>setVerHoy(true)}/>}{hayTarjeta&&verHoy&&<HoyRecepcion session={session} onClose={cerrarHoy} onCerrarSesion={(t)=>{cerrarHoy();setTokenSello(t);}}/>}{hayTarjeta&&tokenSello&&<CerrarSesion session={session} token={tokenSello} onClose={cerrarSello}/>}</ThemeCtx.Provider>;
 }

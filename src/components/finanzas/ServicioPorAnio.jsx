@@ -70,6 +70,7 @@ const llaveCache = (ym) => `cire_serv_anio_v2_${CUENTAS.map((c) => c.id).join("-
 
 async function cargarMes(ym, curYM) {
   const pasado = ym < curYM;
+  if (ym > curYM) return vacio(); // mes futuro: no hay datos y Meta rechaza since > until
   if (pasado) {
     try { const c = JSON.parse(localStorage.getItem(llaveCache(ym)) || "null"); if (c) return c; } catch {}
   }
