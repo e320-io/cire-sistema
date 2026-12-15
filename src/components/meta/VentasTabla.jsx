@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useCallback } from "react";
 import { useT } from "../../lib/theme.jsx";
 import { COLORES, fmt, hoy } from "../../lib/constantes.js";
 import { supabase } from "../../lib/supabase.js";
@@ -12,9 +12,25 @@ const diaLargo = (f) => new Date(f + "T12:00:00").toLocaleDateString("es-MX", { 
 
 // Tabla de ventas por anuncio del mes, día por día. Cada renglón se edita en línea y se guarda por separado.
 // sucursales: a cuáles se puede mover una venta (recepción solo ve la suya).
-export default function VentasTabla({ ventas: todas, mes, usuario, onCambio, onCerrar, sucursales = SUCURSALES }) {
+const sumaMes = (m, n) => { const [y, mm] = m.split("-").map(Number); const d = new Date(y, mm - 1 + n, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
+const nombreMes = (m, largo = true) => new Date(m + "-01T12:00:00").toLocaleDateString("es-MX", { month: "long", ...(largo ? { year: "numeric" } : {}) });
+// Misma fecha (día del mes) en otro mes; si el día no existe (31 → febrero) queda el último día.
+const fechaEnMes = (f, m) => { const dia = Number(f.slice(8, 10)); const [y, mm] = m.split("-").map(Number); return `${m}-${String(Math.min(dia, new Date(y, mm, 0).getDate())).padStart(2, "0")}`; };
+
+export default function VentasTabla({ ventas: propVentas, mes: mesProp, usuario, onCambio: onCambioProp, onCerrar, sucursales = SUCURSALES }) {
   const { T: T0, light } = useT();
   const T = { ...T0, text: light ? "#1a1f3c" : "#fff", bg: T0.dropBg }; // el tema base no define text ni bg
+  const [mes, setMes] = useState(mesProp); // mes que se está viendo (las flechas navegan a meses anteriores)
+  const [otroMes, setOtroMes] = useState([]); // ventas del mes visto cuando no es el mes del tablero
+  const cargarOtro = useCallback(async () => {
+    if (mes === mesProp) return;
+    const fin = `${mes}-${String(new Date(Number(mes.slice(0, 4)), Number(mes.slice(5)), 0).getDate()).padStart(2, "0")}`;
+    const { data } = await supabase.from("ventas_anuncios").select("*").gte("fecha", `${mes}-01`).lte("fecha", fin).order("fecha", { ascending: false }).order("creado_en", { ascending: false });
+    setOtroMes(data || []);
+  }, [mes, mesProp]);
+  useEffect(() => { cargarOtro(); }, [cargarOtro]);
+  const todas = mes === mesProp ? propVentas : otroMes;
+  const onCambio = () => { onCambioProp(); cargarOtro(); }; // refresca el tablero y el mes que se está viendo
   const [drafts, setDrafts] = useState({}); // id -> campos modificados
   const [msg, setMsg] = useState("");
   const [guardando, setGuardando] = useState(null);
@@ -51,6 +67,13 @@ export default function VentasTabla({ ventas: todas, mes, usuario, onCambio, onC
     if (error) { setMsg(`No se guardó: ${error.message}`); return; }
     descartar(v); setMsg("✓ Cambios guardados"); onCambio();
   };
+  const mover = async (v, destino) => {
+    if (!destino) return;
+    const nueva = fechaEnMes(v.fecha, destino);
+    const { error } = await supabase.from("ventas_anuncios").update({ fecha: nueva, ...(v.fecha_liquidacion === v.fecha ? { fecha_liquidacion: nueva } : {}) }).eq("id", v.id);
+    if (error) { setMsg(`No se movió: ${error.message}`); return; }
+    setMsg(`✓ ${v.nombre_clienta || "Venta"} movida a ${nombreMes(destino)} (${nueva.slice(8)}/${nueva.slice(5, 7)}); ajusta el día si fue otro`); onCambio();
+  };
   const borrar = async (v) => {
     if (!window.confirm(`¿Borrar la venta de ${v.sucursal} · ${v.servicio} · ${fmt(Number(v.monto))}?`)) return;
     const { error } = await supabase.from("ventas_anuncios").delete().eq("id", v.id);
@@ -83,13 +106,19 @@ export default function VentasTabla({ ventas: todas, mes, usuario, onCambio, onC
   const tdc = { padding: "6px 4px", verticalAlign: "middle" };
   const oculto = "$•••••";
   const kpi = (l, v, c) => <div style={{ padding: "8px 14px", borderRadius: "10px", border: `1px solid ${T.div}` }}><div style={{ fontSize: "10px", letterSpacing: "1.5px", color: T.sub }}>{l}</div><div style={{ fontSize: "17px", fontWeight: 700, color: c }}>{v}</div></div>;
-  const mesTxt = new Date(mes + "-01T12:00:00").toLocaleDateString("es-MX", { month: "long", year: "numeric" });
+  const mesTxt = nombreMes(mes);
+  const flecha = { padding: "3px 11px", fontSize: "15px", lineHeight: 1 };
 
   return createPortal(
     <div onClick={onCerrar} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.55)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: "16px" }}>
       <div onClick={(e) => e.stopPropagation()} className="glass" style={{ width: "100%", maxWidth: "1280px", maxHeight: "92vh", display: "flex", flexDirection: "column", padding: "20px 22px", background: T.bg || "#fff" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-          <div style={{ fontSize: "15px", fontWeight: 700, textTransform: "capitalize" }}>Ventas por anuncio · {mesTxt}</div>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <button className="btn-ghost" style={flecha} onClick={() => setMes(sumaMes(mes, -1))} title="Mes anterior" aria-label="Mes anterior">‹</button>
+            <div style={{ fontSize: "15px", fontWeight: 700, textTransform: "capitalize" }}>Ventas por anuncio · {mesTxt}</div>
+            <button className="btn-ghost" style={flecha} onClick={() => setMes(sumaMes(mes, 1))} disabled={mes >= sumaMes(mesProp, 1)} title="Mes siguiente" aria-label="Mes siguiente">›</button>
+            {mes !== mesProp && <button className="btn-ghost" style={{ padding: "3px 10px", fontSize: "11px" }} onClick={() => setMes(mesProp)}>Volver a {nombreMes(mesProp, false)}</button>}
+          </div>
           <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
             <span style={{ fontSize: "12px", color: msg.startsWith("✓") ? "#10b981" : "#ff6b6b" }}>{msg}</span>
             <button className="btn-ghost" style={{ padding: "5px 12px", fontSize: "12px" }} onClick={exportar} disabled={!ventas.length}>Descargar CSV</button>
@@ -116,7 +145,7 @@ export default function VentasTabla({ ventas: todas, mes, usuario, onCambio, onC
         <CandidatasCalendar mes={mes} sucursales={sucursales} filtroSuc={filtroSuc} usuario={usuario} T={T} onCambio={onCambio} />
 
         <div style={{ overflow: "auto", flex: 1 }}>
-          {ventas.length === 0 && <div style={{ padding: "40px", textAlign: "center", fontSize: "13px", color: T.faint }}>Aún no hay ventas este mes. Usa “+ Registrar venta”.</div>}
+          {ventas.length === 0 && <div style={{ padding: "40px", textAlign: "center", fontSize: "13px", color: T.faint }}>Aún no hay ventas en este mes.</div>}
           {ventas.length > 0 && (
             <table style={{ width: "100%", minWidth: "1560px", borderCollapse: "collapse" }}>
               <thead><tr style={{ position: "sticky", top: 0, background: T.bg || "#fff", zIndex: 1 }}>
@@ -146,11 +175,15 @@ export default function VentasTabla({ ventas: todas, mes, usuario, onCambio, onC
                           <td style={{ ...tdc, width: "92px" }}><input style={inp} type="number" min="0" value={val(v, "monto")} onChange={(e) => cambiar(v, "monto", e.target.value)} disabled={est === "liquidada"} title={est === "liquidada" ? "Liquidada: cobrado = precio" : ""} /></td>
                           <td style={{ ...tdc, width: "112px" }}><select style={{ ...inp, color: COLOR_ESTADO[est], fontWeight: 700 }} value={est} onChange={(e) => cambiar(v, "estado", e.target.value)}>{Object.entries(ESTADOS_VENTA).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></td>
                           <td style={{ ...tdc, minWidth: "140px" }}><input style={inp} value={val(v, "notas") || ""} onChange={(e) => cambiar(v, "notas", e.target.value)} placeholder="Nota…" /></td>
-                          <td style={{ ...tdc, whiteSpace: "nowrap", textAlign: "right" }}>
+                          <td style={{ ...tdc, whiteSpace: "nowrap", textAlign: "right", minWidth: "250px" }}>
                             {sucio(v) && <>
                               <button style={{ padding: "4px 10px", fontSize: "11px", fontWeight: 700, color: "#fff", background: "#2721E8", border: "none", borderRadius: "7px", cursor: "pointer", fontFamily: "inherit", marginRight: "4px" }} onClick={() => guardar(v)} disabled={guardando === v.id}>{guardando === v.id ? "…" : "Guardar"}</button>
                               <button className="btn-ghost" style={{ padding: "3px 8px", fontSize: "11px", marginRight: "4px" }} onClick={() => descartar(v)}>Deshacer</button>
                             </>}
+                            <select value="" disabled={sucio(v)} onChange={(e) => mover(v, e.target.value)} title={sucio(v) ? "Guarda o deshaz los cambios antes de mover" : "Mover esta venta a otro mes (cambia su fecha)"} style={{ ...inp, width: "auto", padding: "3px 6px", fontSize: "11px", marginRight: "4px", textTransform: "capitalize" }}>
+                              <option value="">Mover a…</option>
+                              {[-3, -2, -1, 1].map((n) => sumaMes(mes, n)).map((m) => <option key={m} value={m}>{nombreMes(m)}</option>)}
+                            </select>
                             <button className="btn-ghost" style={{ padding: "3px 8px", fontSize: "11px", color: "#ff6b6b" }} onClick={() => borrar(v)} title="Borrar venta">🗑</button>
                           </td>
                         </tr>
