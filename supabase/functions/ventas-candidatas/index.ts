@@ -69,6 +69,8 @@ Deno.serve(async (req) => {
     const [A, M] = mes.split("-").map(Number); const ultimo = new Date(A, M, 0).getDate();
     const d0 = `${mes}-01`, d1 = `${mes}-${String(ultimo).padStart(2, "0")}`;
 
+    // Las ventas se buscan desde 3 meses antes: una venta movida a un mes anterior (pagó antes de su primera sesión) sigue contando como ya agregada.
+    const desdeVentas = new Date(A, M - 4, 1).toLocaleDateString("en-CA");
     const sucs = await (await sb("agenda_sucursales?select=nombre,calendar_id&calendar_id=not.is.null")).json();
     if (!Array.isArray(sucs)) throw new Error("agenda_sucursales: " + JSON.stringify(sucs).slice(0, 200));
     const tk = await token(); const filas: Record<string, unknown>[] = []; const porSuc: Record<string, number> = {};
@@ -101,7 +103,7 @@ Deno.serve(async (req) => {
         if (!r.ok) throw new Error("ventas_candidatas: " + (await r.text()).slice(0, 300));
       }
       // Las que ya están en ventas_anuncios (mismo teléfono y sucursal, o mismo nombre) quedan como "agregada".
-      const ventas = await (await sb(`ventas_anuncios?select=id,sucursal,telefono,nombre_clienta&fecha=gte.${mes}-01&order=fecha`)).json();
+      const ventas = await (await sb(`ventas_anuncios?select=id,sucursal,telefono,nombre_clienta&fecha=gte.${desdeVentas}&order=fecha`)).json();
       const norm = (s: string) => String(s ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z ]/g, " ").replace(/\s+/g, " ").trim();
       const pal = (s: string) => new Set(norm(s).split(" ").filter((w) => w.length > 2));
       const comp = (a: string, b: string) => { const A = pal(a), B = pal(b); let c = 0; for (const w of A) if (B.has(w)) c++; return c >= 2; };
