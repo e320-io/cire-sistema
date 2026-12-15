@@ -5,13 +5,14 @@ import { COLORES, fmt, hoy } from "../../lib/constantes.js";
 import { supabase } from "../../lib/supabase.js";
 import { SUCURSALES, ESTADOS_VENTA, esperadoVenta } from "./rendimiento.js";
 import { SERV, ORIGEN } from "./VentasAnuncios.jsx";
+import CandidatasCalendar from "./CandidatasCalendar.jsx";
 
 const COLOR_ESTADO = { pendiente: "#c99a00", liquidada: "#10b981", no_vino: "#ff6b6b" };
 const diaLargo = (f) => new Date(f + "T12:00:00").toLocaleDateString("es-MX", { weekday: "long", day: "numeric", month: "long" });
 
 // Tabla de ventas por anuncio del mes, día por día. Cada renglón se edita en línea y se guarda por separado.
 // sucursales: a cuáles se puede mover una venta (recepción solo ve la suya).
-export default function VentasTabla({ ventas: todas, mes, onCambio, onCerrar, sucursales = SUCURSALES }) {
+export default function VentasTabla({ ventas: todas, mes, usuario, onCambio, onCerrar, sucursales = SUCURSALES }) {
   const { T: T0, light } = useT();
   const T = { ...T0, text: light ? "#1a1f3c" : "#fff", bg: T0.dropBg }; // el tema base no define text ni bg
   const [drafts, setDrafts] = useState({}); // id -> campos modificados
@@ -111,6 +112,8 @@ export default function VentasTabla({ ventas: todas, mes, onCambio, onCerrar, su
           </button>
           {kpi("PENDIENTES", tot.pendientes, "#c99a00")}{kpi("NO VINIERON", tot.noVino, "#ff6b6b")}
         </div>
+
+        <CandidatasCalendar mes={mes} sucursales={sucursales} filtroSuc={filtroSuc} usuario={usuario} T={T} onCambio={onCambio} />
 
         <div style={{ overflow: "auto", flex: 1 }}>
           {ventas.length === 0 && <div style={{ padding: "40px", textAlign: "center", fontSize: "13px", color: T.faint }}>Aún no hay ventas este mes. Usa “+ Registrar venta”.</div>}

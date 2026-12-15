@@ -89,14 +89,45 @@ async function busquedaAmplia(s: { nombre: string; calendar_id: string }, tk: st
 }
 
 Deno.serve(async (req) => {
-  if (!env("RECIBOS_KEY") || req.headers.get("x-key") !== env("RECIBOS_KEY")) return new Response("no", { status: 401 });
-  const q = new URL(req.url).searchParams; const dry = q.get("dry") === "1"; const solo = q.get("suc");
+  const q = new URL(req.url).searchParams;
+  const k = req.headers.get("x-key") ?? "";
+  // ROJOS_KEY solo abre el modo de lectura "rojos"; RECIBOS_KEY abre todo.
+  const okKey = (env("RECIBOS_KEY") && k === env("RECIBOS_KEY")) || (q.get("modo") === "rojos" && env("ROJOS_KEY") && k === env("ROJOS_KEY"));
+  if (!okKey) return new Response("no", { status: 401 });
+  const dry = q.get("dry") === "1"; const solo = q.get("suc");
   const dDesde = +(q.get("desde") ?? 430), dHasta = +(q.get("hasta") ?? 120);
   const buscar = (q.get("buscar") ?? "").split(",").map((x) => x.trim()).filter((x) => /^\d{2,9}$/.test(x));
   const hallados: { buscado: string; donde: string; fragmento: string }[] = [];
   try {
     const sucs = await (await sb("agenda_sucursales?select=nombre,calendar_id&calendar_id=not.is.null")).json();
     if (!solo) return json({ error: "Indica ?suc=<Sucursal>. Con calendario: " + sucs.map((s: { nombre: string }) => s.nombre).join(", ") }, 400);
+    // Modo de SOLO LECTURA: devuelve los eventos rojos (colorId 11 = primera cita de una clienta nueva) con su descripción. No escribe nada.
+    //   ?modo=rojos&suc=Metepec|todas&desde=2026-12-01&hasta=2026-12-31   (fechas YYYY-MM-DD, hora de México)
+    if (q.get("modo") === "rojos") {
+      const lista = solo === "todas" ? sucs : sucs.filter((x: { nombre: string }) => x.nombre === solo);
+      if (!lista.length) return json({ error: "Esa sucursal no tiene calendario" }, 400);
+      const d0 = q.get("desde") ?? new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10), d1 = q.get("hasta") ?? new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
+      const tk = await token(); const rojos: Record<string, unknown>[] = []; const totales: Record<string, number> = {};
+      for (const sc of lista) {
+        let page = ""; totales[sc.nombre] = 0;
+        do {
+          const u = new URL(`https://www.googleapis.com/calendar/v3/calendars/${enc(sc.calendar_id)}/events`);
+          u.searchParams.set("timeMin", new Date(d0 + "T00:00:00-06:00").toISOString()); u.searchParams.set("timeMax", new Date(d1 + "T23:59:59-06:00").toISOString());
+          u.searchParams.set("singleEvents", "true"); u.searchParams.set("maxResults", "2500"); if (page) u.searchParams.set("pageToken", page);
+          const r = await fetch(u, { headers: { Authorization: `Bearer ${tk}` } }); const j = await r.json();
+          if (!r.ok) throw new Error(`Google Calendar ${r.status} (${sc.nombre}): ${JSON.stringify(j).slice(0, 200)}`);
+          for (const e of j.items ?? []) {
+            if (e.status === "cancelled") continue; totales[sc.nombre]++;
+            if (e.colorId !== "11") continue;
+            const ini = e.start?.dateTime ?? e.start?.date; if (!ini) continue;
+            rojos.push({ sucursal: sc.nombre, evento_id: e.id, fecha: e.start?.dateTime ? fechaMx(ini) : ini, titulo: sano(String(e.summary ?? "")), tel: tel10(e.summary ?? "") ?? tel10(e.description ?? ""), descripcion: sano(limpia(e.description ?? "").trim().slice(0, 600)) });
+          }
+          page = j.nextPageToken ?? "";
+        } while (page);
+      }
+      rojos.sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
+      return json({ modo: "rojos (solo lectura)", rango: [d0, d1], eventos_por_sucursal: totales, rojos: rojos.length, eventos: rojos });
+    }
     const s = sucs.find((x: { nombre: string }) => x.nombre === solo); if (!s) return json({ error: "Esa sucursal no tiene calendario" }, 400);
 
     const tk = await token(); const ahora = Date.now();
