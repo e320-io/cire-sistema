@@ -12,6 +12,7 @@ export default function CandidatasCalendar({ mes, sucursales, filtroSuc, usuario
   const [cargando, setCargando] = useState(false);
   const [msg, setMsg] = useState("");
   const [sinTabla, setSinTabla] = useState(false);
+  const [soloAnuncio, setSoloAnuncio] = useState(true); // solo leads Importante de anuncio según LeadSales
 
   const cargar = useCallback(async () => {
     const [y, m] = mes.split("-").map(Number);
@@ -46,13 +47,17 @@ export default function CandidatasCalendar({ mes, sucursales, filtroSuc, usuario
   };
   const descartar = async (c) => { await supabase.from("ventas_candidatas").update({ estado: "descartada" }).eq("id", c.id); await cargar(); };
 
-  const lista = filas.filter((c) => (filtroSuc === "todas" ? sucursales.includes(c.sucursal) : c.sucursal === filtroSuc));
+  const enSuc = filas.filter((c) => (filtroSuc === "todas" ? sucursales.includes(c.sucursal) : c.sucursal === filtroSuc));
+  const conMarca = enSuc.filter((c) => c.lead_anuncio).length;
+  const verSolo = soloAnuncio && conMarca > 0; // sin cruce de LeadSales se muestran todas
+  const lista = (verSolo ? enSuc.filter((c) => c.lead_anuncio) : enSuc).slice().sort((a, b) => Number(b.lead_anuncio) - Number(a.lead_anuncio) || (a.fecha < b.fecha ? -1 : 1));
   const btn = { padding: "4px 10px", fontSize: "11px", whiteSpace: "nowrap" };
   return (
     <div style={{ margin: "0 0 12px", border: `1px solid ${T.div}`, borderRadius: "10px" }}>
       <div style={{ display: "flex", alignItems: "center", gap: "10px", padding: "8px 12px", flexWrap: "wrap" }}>
         <button className="btn-ghost" style={btn} onClick={() => setAbierto((x) => !x)}>{abierto ? "–" : "+"} Por revisar desde Calendar{sinTabla ? "" : ` (${lista.length})`}</button>
         <span style={{ fontSize: "11px", color: T.sub }}>Citas en rojo del mes, pasadas y futuras, que aún no están en la tabla.</span>
+        {conMarca > 0 && <label style={{ fontSize: "11px", color: T.sub, display: "flex", gap: "4px", alignItems: "center", cursor: "pointer" }}><input type="checkbox" checked={soloAnuncio} onChange={(e) => setSoloAnuncio(e.target.checked)} />Solo leads de anuncio en LeadSales ({conMarca} de {enSuc.length})</label>}
         <span style={{ marginLeft: "auto", fontSize: "12px", color: msg.startsWith("✓") ? "#10b981" : "#ff6b6b" }}>{msg}</span>
         {!sinTabla && <button className="btn-ghost" style={btn} onClick={sincronizar} disabled={cargando}>{cargando ? "Leyendo…" : "Actualizar desde Calendar"}</button>}
       </div>
@@ -64,7 +69,7 @@ export default function CandidatasCalendar({ mes, sucursales, filtroSuc, usuario
             <div key={c.id} title={c.descripcion} style={{ display: "grid", gridTemplateColumns: "84px 74px 1.2fr 1.4fr 80px 70px auto", gap: "10px", alignItems: "center", padding: "6px 12px", borderBottom: `1px solid ${T.div}`, fontSize: "12px" }}>
               <span>{c.fecha.slice(8)}/{c.fecha.slice(5, 7)}{c.fecha > hoy() && <em style={{ color: "#49B8D3", marginLeft: "4px" }}>próx.</em>}</span>
               <b style={{ color: COLORES[c.sucursal] }}>{c.sucursal}</b>
-              <span>{c.nombre}<div style={{ color: T.sub, fontSize: "11px" }}>{c.telefono || "sin teléfono"}</div></span>
+              <span>{c.nombre}{c.lead_anuncio && <b style={{ marginLeft: "6px", fontSize: "9px", padding: "1px 6px", borderRadius: "99px", background: "rgba(16,185,129,0.15)", color: "#10b981" }}>ANUNCIO · LeadSales</b>}<div style={{ color: T.sub, fontSize: "11px" }}>{c.telefono || "sin teléfono"}</div></span>
               <span>{c.servicio} · {c.paquete}</span>
               <span>{c.precio_sugerido ? fmt(Number(c.precio_sugerido)) : "—"}</span>
               <span>{c.anticipo_sugerido ? `ant. ${fmt(Number(c.anticipo_sugerido))}` : ""}</span>
