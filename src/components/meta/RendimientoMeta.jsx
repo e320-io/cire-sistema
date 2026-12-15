@@ -257,7 +257,7 @@ export default function RendimientoMeta({ mes, usuario }) {
         <span style={{ fontSize: "12px", color: T.sub, textTransform: "capitalize" }}>{cargando ? "Leyendo anuncios desde Meta…" : `${modo === "hoy" ? "Hoy, " + new Date(hoy() + "T12:00:00").toLocaleDateString("es-MX", { day: "numeric", month: "long" }) : mesTxt} · ${t.anuncios} anuncios con gasto`}</span>
       </div>
 
-      {tabla && <VentasTabla ventas={ventas} mes={mes} onCerrar={() => setTabla(false)} onCambio={cargarVentas} />}
+      {tabla && <VentasTabla ventas={ventas} mes={mes} usuario={usuario} onCerrar={() => setTabla(false)} onCambio={cargarVentas} />}
       {modal && <VentasAnuncios ventas={ventas} mes={mes} usuario={usuario} tablaLista={tablaLista} onCerrar={() => setModal(false)} onCambio={cargarVentas} />}
 
       {errores.map((e) => (
