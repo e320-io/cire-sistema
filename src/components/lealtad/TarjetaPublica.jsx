@@ -4,7 +4,7 @@ import { C, S, FONT, estiloTema, fechaLarga, cap } from "../agenda/ui.jsx";
 import LogoCire from "../agenda/LogoCire.jsx";
 import TarjetaAnterior from "./TarjetaAnterior.jsx";
 import { tokenDe, urlPreview } from "../../lib/lealtad.js";
-import { apiTarjetas } from "../../lib/tarjetas.js";
+import { apiTarjetas, apiWalletGoogle } from "../../lib/tarjetas.js";
 import { rutaLimpia, DOMINIO_PUBLICO } from "../../lib/dominios.js";
 
 // Tarjeta de lealtad de la clienta (/tarjeta/<token>, solo si está publicada) y vista previa para recepción (/r/<token>, siempre).
@@ -122,6 +122,15 @@ export default function TarjetaPublica() {
     return () => document.removeEventListener("visibilitychange", vis);
   }, [token]);
 
+  // Pase de Google Wallet (Android y computadora; en iPhone saldrá el de Apple cuando esté listo)
+  const [wg, setWg] = useState({ busy: false, err: "" });
+  const esIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const agregarGoogle = async () => {
+    setWg({ busy: true, err: "" });
+    try { const r = await apiWalletGoogle("link", { token }, { recepcion: preview }); window.location.href = r.url; }
+    catch (e) { setWg({ busy: false, err: e.message }); return; }
+    setWg({ busy: false, err: "" });
+  };
   if (anterior) return <TarjetaAnterior />;
   const T = TEMAS[d?.sucursal] || NEUTRO;
   const activos = d?.paquetes.filter((p) => p.estado === "activo") ?? [], completos = d?.paquetes.filter((p) => p.estado === "completo") ?? [];
@@ -138,6 +147,10 @@ export default function TarjetaPublica() {
           {activos.length === 0 && <div style={S.pildora}>No tienes paquetes en curso. Cuando tengas uno, aquí verás tus sellos.</div>}
           {activos.map((p, i) => <Paquete key={i} p={p} T={T} />)}
           {d.agendar && d.slug && activos.some((p) => p.citaAbierta) && <a href={`${DOMINIO_PUBLICO}/agendar/${d.slug}?t=${token}`} style={{ ...S.boton(true), display: "block", textAlign: "center", textDecoration: "none", boxSizing: "border-box", marginBottom: 12 }}>📅 Agendar mi siguiente sesión</a>}
+          {!esIOS && activos.length > 0 && <div style={{ marginBottom: 14 }}>
+            <button onClick={agregarGoogle} disabled={wg.busy} style={{ ...S.boton(true), width: "100%", boxSizing: "border-box", opacity: wg.busy ? 0.7 : 1 }}>{wg.busy ? "Preparando tu tarjeta…" : "➕ Agregar a Google Wallet"}</button>
+            {wg.err && <div style={{ marginTop: 8, fontSize: 12, color: BLANCO_SUAVE, textAlign: "center" }}>{wg.err}</div>}
+          </div>}
           {completos.length > 0 && <details style={{ marginBottom: 12 }}><summary style={{ cursor: "pointer", color: "#fff", fontWeight: 700, fontSize: 14, padding: "8px 4px" }}>Paquetes completos ({completos.length})</summary>
             <div style={{ marginTop: 8 }}>{completos.map((p, i) => <Paquete key={i} p={p} T={T} />)}</div></details>}
 
