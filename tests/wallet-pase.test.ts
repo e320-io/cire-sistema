@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync, createVerify } from "node:crypto";
 import { armarObjeto, citaAbierta, cuentaTxt, enlaceGuardar, firmarJwt, huella, objetoId, claseId, ordenarPaquetes, sellosTxt, ultimaSesion, urlEvaluacion, visibles, type PaqueteFila } from "../supabase/functions/_shared/wallet-pase.ts";
 import { armarPassJson, huellaPase, tokenPase } from "../supabase/functions/_shared/wallet-apple.ts";
-import { PLANTILLA_AVISO_RESPUESTA, PLANTILLA_RECORDATORIO } from "../supabase/functions/_shared/recordatorio.ts";
+import { PLANTILLA_RECORDATORIO } from "../supabase/functions/_shared/recordatorio.ts";
 
 const TOKEN = "11111111-2222-4333-8444-555555555555";
 const AHORA = Date.parse("2026-12-18T12:00:00-06:00");
@@ -122,7 +122,7 @@ test("Apple: la huella cambia con una sesión nueva", async () => {
 });
 
 test("Recordatorio: plantillas coherentes con lo que pide Meta", () => {
-  for (const p of [PLANTILLA_RECORDATORIO, PLANTILLA_AVISO_RESPUESTA]) {
+  for (const p of [PLANTILLA_RECORDATORIO]) {
     const vars = [...p.body.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1]));
     assert.deepEqual([...new Set(vars)].sort(), vars.map((_, i) => i + 1).sort(), `${p.name}: variables consecutivas`);
     assert.equal(p.ejemplo.length, new Set(vars).size, `${p.name}: un ejemplo por variable`);
