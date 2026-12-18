@@ -14,6 +14,21 @@ export default function EscanerTarjeta({ onToken, onHoy }) {
   const [oculto, setOculto] = useState(() => { try { return localStorage.getItem("cire_botones_flotantes") === "0"; } catch { return false; } });
   const alternar = (v) => { setOculto(v); try { localStorage.setItem("cire_botones_flotantes", v ? "0" : "1"); } catch { /* sin storage */ } };
 
+  // Lector USB de códigos: "teclea" el enlace muy rápido y termina con Enter. Se escucha en toda la pantalla (sin abrir el escáner),
+  // salvo cuando el cursor está en un campo de texto. Una persona tecleando no llega a 36 caracteres con menos de 50 ms entre teclas.
+  useEffect(() => {
+    let buf = "", ultimo = 0;
+    const f = (e) => {
+      const el = e.target, escribiendo = el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
+      if (escribiendo) { buf = ""; return; }
+      if (e.key === "Enter") { const tk = buf.length >= 36 ? tokenDe(buf) : null; buf = ""; if (tk) { e.preventDefault(); onToken(tk); } return; }
+      if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = performance.now(); if (t - ultimo > 50) buf = ""; buf += e.key; ultimo = t;
+    };
+    window.addEventListener("keydown", f, true);
+    return () => window.removeEventListener("keydown", f, true);
+  }, [onToken]);
+
   const entregar = (t) => { const tk = tokenDe(t); if (!tk) { setErr("Ese código no es de una tarjeta CIRE."); return false; } setAbierto(false); setCam(false); setTxt(""); setErr(""); onToken(tk); return true; };
 
   useEffect(() => {
