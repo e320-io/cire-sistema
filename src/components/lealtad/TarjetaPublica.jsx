@@ -125,6 +125,8 @@ export default function TarjetaPublica() {
   // Pase de Google Wallet (Android y computadora; en iPhone saldrá el de Apple cuando esté listo)
   const [wg, setWg] = useState({ busy: false, err: "" });
   const esIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const [googleListo, setGoogleListo] = useState(false); // el botón solo sale cuando el servidor ya tiene la llave de Google
+  useEffect(() => { if (!esIOS) apiWalletGoogle("estado").then((r) => setGoogleListo(!!r.configurado)).catch(() => {}); }, []);
   const agregarGoogle = async () => {
     setWg({ busy: true, err: "" });
     try { const r = await apiWalletGoogle("link", { token }, { recepcion: preview }); window.location.href = r.url; }
@@ -156,7 +158,7 @@ export default function TarjetaPublica() {
           {activos.length === 0 && <div style={S.pildora}>No tienes paquetes en curso. Cuando tengas uno, aquí verás tus sellos.</div>}
           {activos.map((p, i) => <Paquete key={i} p={p} T={T} />)}
           {d.agendar && d.slug && activos.some((p) => p.citaAbierta) && <a href={`${DOMINIO_PUBLICO}/agendar/${d.slug}?t=${token}`} style={{ ...S.boton(true), display: "block", textAlign: "center", textDecoration: "none", boxSizing: "border-box", marginBottom: 12 }}>📅 Agendar mi siguiente sesión</a>}
-          {!esIOS && activos.length > 0 && <div style={{ marginBottom: 14 }}>
+          {!esIOS && googleListo && activos.length > 0 && <div style={{ marginBottom: 14 }}>
             <button onClick={agregarGoogle} disabled={wg.busy} style={{ ...S.boton(true), width: "100%", boxSizing: "border-box", opacity: wg.busy ? 0.7 : 1 }}>{wg.busy ? "Preparando tu tarjeta…" : "➕ Agregar a Google Wallet"}</button>
             {wg.err && <div style={{ marginTop: 8, fontSize: 12, color: BLANCO_SUAVE, textAlign: "center" }}>{wg.err}</div>}
           </div>}

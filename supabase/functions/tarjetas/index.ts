@@ -87,6 +87,11 @@ async function llamar(fn: string, qs: string) {
   const r = await fetch(`${env("SUPABASE_URL")}/functions/v1/${fn}?${qs}`, { method: "POST", headers: { "x-sync-key": env("SYNC_KEY"), Authorization: `Bearer ${env("SUPABASE_SERVICE_ROLE_KEY")}` } });
   if (!r.ok) throw new Error(`${fn} ${r.status}`);
 }
+// Tras un cambio en la tarjeta, se avisa a Google / Apple Wallet para que actualicen el pase de esa clienta al momento.
+// Si esas funciones aún no existen o no están configuradas, no pasa nada (la actualización diaria lo cubre).
+async function avisarWallets(token: string) {
+  for (const fn of ["wallet-google", "wallet-apple"]) { try { await llamar(fn, `accion=actualizar&token=${enc(String(token))}`); } catch { /* aún no configurado */ } }
+}
 // deno-lint-ignore no-explicit-any
 async function clientaPorToken(t: any) {
   if (!/^[0-9a-f-]{36}$/i.test(String(t ?? ""))) falla("Tarjeta no encontrada.");
@@ -321,6 +326,7 @@ async function accion(b: Record<string, any>) {
         const d = await sb(`tarj_paquetes?clienta_id=eq.${c.id}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
         if (!d.ok) throw new Error("borrar paquetes: " + (await d.text()).slice(0, 200));
       }
+      await avisarWallets(c.token);
       return { ok: true, veredicto };
     }
 
@@ -357,6 +363,7 @@ async function accion(b: Record<string, any>) {
           sellos: g.sesion, estado: fin ? "completo" : "activo", proxima: igual.find((p) => p.proxima)?.proxima ?? null, ultima: dia, confianza: { alta: true, motivos: ["Capturado por recepción"] }, sesiones: [], actualizado_en: new Date().toISOString() }) });
         if (!ins.ok) throw new Error("tarj_paquetes: " + (await ins.text()).slice(0, 200));
       }
+      await avisarWallets(c.token);
       return { ok: true, guardados };
     }
 
@@ -389,6 +396,7 @@ async function accion(b: Record<string, any>) {
       await sb("tarj_cierres?on_conflict=sucursal,evento_id", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify({ clienta_id: c.id, sucursal: c.sucursal, evento_id: evId, fecha: dia, paquete: String(b.paquete ?? "").slice(0, 80) || null, faltaron, nota: String(b.nota ?? "").slice(0, 300) || null, usuario: String(b.usuario ?? "").slice(0, 60) }) });
       // la tarjeta se recalcula al momento (sin esperar las 5 am) y el bloque de la cita se actualiza
       let recalculada = true; try { await llamar("sync-tarjetas", `suc=${enc(c.sucursal)}`); await llamar("tarjeta-calendario", `suc=${enc(c.sucursal)}&escribir=1&evento=${enc(evId)}`); } catch (er) { recalculada = false; console.error(er); }
+      await avisarWallets(c.token);
       return { ok: true, recalculada, tarjeta: await tarjeta(c.token, true) };
     }
     case "siguiente_horarios": {
@@ -429,6 +437,7 @@ async function accion(b: Record<string, any>) {
       }
       await sb("tarj_calendario_log", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ sucursal: x.c.sucursal, evento_id: nuevo.id, accion: "crear", antes: null, despues: `${cuerpo.summary} | ${cuerpo.description} | ${b.fecha} ${b.hora}` }) });
       let recalculada = true; try { await llamar("sync-tarjetas", `suc=${enc(x.c.sucursal)}`); await llamar("tarjeta-calendario", `suc=${enc(x.c.sucursal)}&escribir=1&evento=${enc(nuevo.id)}`); } catch (er) { recalculada = false; console.error(er); }
+      await avisarWallets(x.c.token);
       return { ok: true, fecha: b.fecha, hora: b.hora, sesion: x.suelta ? null : x.siguiente, recalculada };
     }
     case "cita_abierta": {

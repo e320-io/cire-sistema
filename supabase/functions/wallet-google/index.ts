@@ -70,6 +70,7 @@ async function sincronizar(H: Record<string, string>, issuer: string, c: any, pr
 
 // deno-lint-ignore no-explicit-any
 async function accion(b: Record<string, any>, req: Request) {
+  if (b.accion === "estado") return { configurado: !!(env("GOOGLE_WALLET_ISSUER_ID") && env("GOOGLE_WALLET_SA_JSON")) };
   if (b.accion === "link") {
     if (!/^[0-9a-f-]{36}$/i.test(String(b.token ?? ""))) falla("Tarjeta no encontrada.");
     const c = (await rows(`tarj_clientas?select=id,nombre,sucursal,token,publicada&token=eq.${b.token}`))[0];
