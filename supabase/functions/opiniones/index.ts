@@ -74,6 +74,17 @@ function avisarEquipo(s: Record<string, any>, vars: string[]) {
 }
 const urlGoogle = (s: Record<string, any>) => s.google_resena_url || s.maps_url || null;
 
+// Clienta dueña de una tarjeta (código privado) en esta sucursal, con la fecha de su última sesión. Si el código no sirve, la opinión sigue siendo anónima.
+async function clientaDeTarjeta(t: unknown, sucursalNombre: string) {
+  const token = String(t ?? "");
+  if (!UUID.test(token)) return null;
+  const c = (await rows(`tarj_clientas?select=id,nombre,tel,sucursal&token=eq.${token}`))[0];
+  if (!c || c.sucursal !== sucursalNombre) return null;
+  const hoy = new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" });
+  const ult = (await rows(`tarj_paquetes?select=ultima&clienta_id=eq.${c.id}&ultima=lte.${hoy}&order=ultima.desc&limit=1`))[0]?.ultima ?? null;
+  return { id: c.id as string, nombre: String(c.nombre), tel: c.tel ? String(c.tel) : null, sesion: ult as string | null };
+}
+
 async function staff(b: Record<string, string>): Promise<string> {
   const u = String(b.usuario ?? ""), h = String(b.hash ?? "");
   if (!u || !/^[0-9a-f]{64}$/.test(h)) falla("Sesión no válida. Vuelve a entrar al sistema.");
@@ -102,31 +113,34 @@ Deno.serve(async (req) => {
       const s = await sucursal(String(b.slug ?? ""));
       const n = Number(b.calificacion);
       if (!Number.isInteger(n) || n < 1 || n > 5) falla("Calificación no válida.");
+      // Con el código privado de la tarjeta (?t=) la opinión queda ligada a la clienta y a su última sesión
+      const conocida = await clientaDeTarjeta(b.t, s.nombre);
       const r = await sb("opiniones", {
         method: "POST", headers: { Prefer: "return=representation" },
-        body: JSON.stringify({ slug: s.slug, calificacion: n }),
+        body: JSON.stringify({ slug: s.slug, calificacion: n, ...(conocida ? { tarj_id: conocida.id, sesion_fecha: conocida.sesion, nombre: conocida.nombre, telefono: conocida.tel } : {}) }),
       });
       const j = await r.json();
       if (!r.ok) throw new Error(`Supabase ${r.status}: ${JSON.stringify(j)}`);
-      return json({ id: j[0].id, ...(n === 5 ? { googleUrl: urlGoogle(s) } : {}) });
+      return json({ id: j[0].id, ...(conocida ? { conocida: true, nombre: String(conocida.nombre).split(/\s+/)[0] } : {}), ...(n === 5 ? { googleUrl: urlGoogle(s) } : {}) });
     }
 
     if (accion === "detalle") {
       const id = String(b.id ?? "");
       if (!UUID.test(id)) falla("Opinión no válida.");
-      const o = (await rows(`opiniones?id=eq.${id}&select=calificacion,detalle_enviado,created_at,slug`))[0];
+      const o = (await rows(`opiniones?id=eq.${id}&select=calificacion,detalle_enviado,created_at,slug,nombre,telefono,tarj_id`))[0];
       if (!o) falla("Opinión no válida.");
       if (o.calificacion === 5) falla("Opinión no válida.");
       if (o.detalle_enviado) falla("Ya recibimos tu opinión. ¡Gracias!");
       if (Date.now() - new Date(o.created_at).getTime() > 24 * 3600_000) falla("Esta opinión ya no se puede editar.");
       const categorias = (Array.isArray(b.categorias) ? b.categorias : []).map(String).filter((c) => CATEGORIAS.includes(c));
-      const telefono = String(b.telefono ?? "").replace(/\D/g, "").slice(-10);
+      const telefono = (String(b.telefono ?? "").replace(/\D/g, "").slice(-10)) || (o.tarj_id ? String(o.telefono ?? "") : "");
       if (telefono && telefono.length !== 10) falla("El celular debe tener 10 dígitos.");
+      const nombreFinal = limpiar(b.nombre, 80) || (o.tarj_id ? String(o.nombre ?? "") : "");
       const r = await sb(`opiniones?id=eq.${id}&detalle_enviado=eq.false`, {
         method: "PATCH",
         body: JSON.stringify({
           categorias: [...new Set(categorias)], comentario: limpiar(b.comentario, 1000) || null,
-          nombre: limpiar(b.nombre, 80) || null, telefono: telefono || null, detalle_enviado: true,
+          nombre: nombreFinal || null, telefono: telefono || null, detalle_enviado: true,
         }),
       });
       if (!r.ok) throw new Error(`Supabase ${r.status}: ${await r.text()}`);
@@ -134,7 +148,7 @@ Deno.serve(async (req) => {
       if (o.calificacion <= 2) {
         const s = await sucursal(o.slug);
         avisarEquipo(s, [
-          s.nombre, String(o.calificacion), limpiar(b.nombre, 80) || "No dejó nombre", telefono || "No dejó celular",
+          s.nombre, String(o.calificacion), nombreFinal || "No dejó nombre", telefono || "No dejó celular",
           categorias.map((c) => c).join(", ") || "No indicó", limpiar(b.comentario, 600) || "Sin comentario",
         ]);
       }

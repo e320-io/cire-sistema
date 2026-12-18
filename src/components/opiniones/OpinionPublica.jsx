@@ -8,6 +8,7 @@ import { apiOpiniones } from "../../lib/opiniones.js";
 //     1 a 4       -> se queda en privado: qué falló + comentario (+ contacto opcional). Llega al panel del sistema.
 //   /opinion            -> elige sucursal (por si alguien llega sin QR).
 
+const tokenUrl = () => new URLSearchParams(location.search).get("t") || ""; // código de la tarjeta de la clienta (viene en el enlace del pase)
 const slugUrl = () => (location.pathname.match(/^\/opinion\/([^/]+)/) || [])[1] || "";
 const CARAS = [["😡", "Muy mal"], ["🙁", "Mal"], ["😐", "Regular"], ["🙂", "Bien"], ["😍", "¡Excelente!"]];
 const CATEGORIAS = [["servicio", "El servicio"], ["atencion", "La atención"], ["limpieza", "Limpieza"], ["puntualidad", "Puntualidad"], ["precio", "Precio"], ["otro", "Otro"]];
@@ -18,7 +19,7 @@ export default function OpinionPublica() {
   const [lista, setLista] = useState(null);
   const [err, setErr] = useState("");
   const [paso, setPaso] = useState("calificar"); // calificar | detalle | gracias5 | gracias
-  const [op, setOp] = useState(null); // { id, calificacion, googleUrl }
+  const [op, setOp] = useState(null); // { id, calificacion, googleUrl, conocida }
   const [cats, setCats] = useState([]);
   const [coment, setComent] = useState("");
   const [nombre, setNombre] = useState("");
@@ -42,8 +43,8 @@ export default function OpinionPublica() {
     if (ocupado) return;
     setOcupado(true); setErr("");
     try {
-      const j = await apiOpiniones("calificar", { slug, calificacion: n });
-      setOp({ id: j.id, calificacion: n, googleUrl: j.googleUrl });
+      const j = await apiOpiniones("calificar", { slug, calificacion: n, t: tokenUrl() });
+      setOp({ id: j.id, calificacion: n, googleUrl: j.googleUrl, conocida: !!j.conocida });
       setPaso(n === 5 ? "gracias5" : "detalle");
     } catch (e) { setErr(e.message); }
     setOcupado(false);
@@ -142,11 +143,15 @@ export default function OpinionPublica() {
               </div>
               <label style={S.etiqueta} htmlFor="op-coment">Cuéntanos más</label>
               <textarea id="op-coment" value={coment} onChange={(e) => setComent(e.target.value)} maxLength={1000} rows={4} placeholder="¿Qué sucedió?" style={{ ...S.input, resize: "vertical" }} />
-              <div style={{ fontSize: 13, color: C.suave, margin: "2px 4px 10px" }}>Si quieres que te contactemos para resolverlo, déjanos tus datos (opcional):</div>
-              <label style={S.etiqueta} htmlFor="op-nombre">Tu nombre</label>
-              <input id="op-nombre" value={nombre} onChange={(e) => setNombre(e.target.value)} maxLength={80} autoComplete="name" style={S.input} />
-              <label style={S.etiqueta} htmlFor="op-tel">Tu celular (10 dígitos)</label>
-              <input id="op-tel" value={tel} onChange={(e) => setTel(e.target.value)} inputMode="tel" autoComplete="tel" maxLength={20} style={S.input} />
+              {op?.conocida
+                ? <div style={{ fontSize: 13, color: C.suave, margin: "2px 4px 10px" }}>Con tu tarjeta ya sabemos quién eres: si hace falta, la sucursal te contactará para resolverlo.</div>
+                : <>
+                  <div style={{ fontSize: 13, color: C.suave, margin: "2px 4px 10px" }}>Si quieres que te contactemos para resolverlo, déjanos tus datos (opcional):</div>
+                  <label style={S.etiqueta} htmlFor="op-nombre">Tu nombre</label>
+                  <input id="op-nombre" value={nombre} onChange={(e) => setNombre(e.target.value)} maxLength={80} autoComplete="name" style={S.input} />
+                  <label style={S.etiqueta} htmlFor="op-tel">Tu celular (10 dígitos)</label>
+                  <input id="op-tel" value={tel} onChange={(e) => setTel(e.target.value)} inputMode="tel" autoComplete="tel" maxLength={20} style={S.input} />
+                </>}
               <button onClick={enviar} disabled={ocupado} style={S.boton(!ocupado)}>{ocupado ? "Enviando…" : "Enviar mi opinión"}</button>
             </div>
           </>
@@ -157,7 +162,7 @@ export default function OpinionPublica() {
             <Titulo>¡Gracias<br />por decirnos!</Titulo>
             <div style={S.tarjeta}>
               <div style={{ fontSize: 16, color: C.texto, lineHeight: 1.45 }}>
-                Recibimos tu opinión y la vamos a revisar con el equipo de la sucursal. {tel ? "Si lo necesitamos, te contactaremos." : "Nos ayuda a mejorar."}
+                Recibimos tu opinión y la vamos a revisar con el equipo de la sucursal. {tel || op?.conocida ? "Si lo necesitamos, te contactaremos." : "Nos ayuda a mejorar."}
               </div>
             </div>
           </>
