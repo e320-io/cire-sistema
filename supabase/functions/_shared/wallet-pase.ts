@@ -6,10 +6,10 @@ export const DOMINIO_EQUIPO = "https://ciredepilacion.com/sistema";
 export const ORIGENES = ["https://ciredepilacion.com", "https://sistema.ciredepilacion.com", "https://agenda.ciredepilacion.com"];
 
 // Mismo fondo por sucursal que la tarjeta web (TarjetaPublica.jsx)
-const FONDO: Record<string, string> = { Coapa: "#4B2380", Valle: "#A04566", Oriente: "#9B3A6A", Polanco: "#8B3F82", Metepec: "#0F7F7D" };
-const FONDO_NEUTRO = "#6D1736";
+export const FONDO: Record<string, string> = { Coapa: "#4B2380", Valle: "#A04566", Oriente: "#9B3A6A", Polanco: "#8B3F82", Metepec: "#0F7F7D" };
+export const FONDO_NEUTRO = "#6D1736";
 const MES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
-const corta = (f: string) => { const [y, m, d] = String(f).slice(0, 10).split("-"); return `${+d} ${MES[+m - 1]}${y !== String(new Date().getFullYear()) ? " " + y : ""}`; };
+export const corta = (f: string) => { const [y, m, d] = String(f).slice(0, 10).split("-"); return `${+d} ${MES[+m - 1]}${y !== String(new Date().getFullYear()) ? " " + y : ""}`; };
 const sinAc = (t: string) => String(t ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
 const loc = (value: string) => ({ defaultValue: { language: "es-MX", value } });
 
@@ -31,16 +31,22 @@ export function visibles(ps: PaqueteFila[], ahoraMs = Date.now()) {
   return ps.filter((p) => p.estado !== "inactivo" && !(p.estado === "completo" && p.ultima && ahoraMs - Date.parse(p.ultima) > 150 * 864e5));
 }
 
-export function armarObjeto(a: { issuer: string; clienta: ClientaFila; paquetes: PaqueteFila[]; slug?: string | null; agendar?: boolean; ahoraMs?: number }) {
-  const { issuer, clienta, slug } = a;
-  const ps = visibles(a.paquetes, a.ahoraMs);
+// Activos ordenados por la próxima cita más cercana (los sin cita al final) y completos recientes
+export function ordenarPaquetes(todos: PaqueteFila[], ahoraMs = Date.now()) {
+  const ps = visibles(todos, ahoraMs);
   const activos = ps.filter((p) => p.estado === "activo").sort((x, y) => {
     const fx = x.proxima?.fecha ?? "9999", fy = y.proxima?.fecha ?? "9999";
     return fx === fy ? String(y.ultima ?? "").localeCompare(String(x.ultima ?? "")) : fx.localeCompare(fy);
   });
-  const completos = ps.filter((p) => p.estado === "completo");
-  const cuenta = (p: PaqueteFila) => (p.total && !p.total_supuesto ? `${p.sellos} de ${p.total}` : `${p.sellos} ${p.sellos === 1 ? "sesión" : "sesiones"}`);
-  const abierta = (p: PaqueteFila) => p.estado === "activo" && !!p.total && !p.proxima && p.sellos < p.total;
+  return { activos, completos: ps.filter((p) => p.estado === "completo") };
+}
+export const cuentaTxt = (p: PaqueteFila) => (p.total && !p.total_supuesto ? `${p.sellos} de ${p.total}` : `${p.sellos} ${p.sellos === 1 ? "sesión" : "sesiones"}`);
+export const citaAbierta = (p: PaqueteFila) => p.estado === "activo" && !!p.total && !p.proxima && p.sellos < p.total;
+
+export function armarObjeto(a: { issuer: string; clienta: ClientaFila; paquetes: PaqueteFila[]; slug?: string | null; agendar?: boolean; ahoraMs?: number }) {
+  const { issuer, clienta, slug } = a;
+  const { activos, completos } = ordenarPaquetes(a.paquetes, a.ahoraMs);
+  const cuenta = cuentaTxt, abierta = citaAbierta;
   const primero = activos[0];
   const modulos = activos.slice(0, 6).map((p, i) => ({
     id: `p${i + 1}`,
