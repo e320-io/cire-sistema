@@ -16,6 +16,37 @@ const Barra = ({ sellos, total }) => total ? (
 
 const fechaLarga = (f) => new Date(f + "T12:00:00").toLocaleDateString("es-MX", { weekday: "short", day: "numeric", month: "short" });
 
+// Calendario del mes con los días que tienen horarios libres (los demás, apagados). `permitidos` = días que se pueden elegir.
+function Calendario({ dias, permitidos, minimo, valor, onElegir }) {
+  const primero = permitidos[0] || minimo || Object.keys(dias)[0] || new Date().toISOString().slice(0, 10);
+  const [mes, setMes] = useState(primero.slice(0, 7));
+  const [y, m] = mes.split("-").map(Number);
+  const ini = new Date(y, m - 1, 1), nDias = new Date(y, m, 0).getDate();
+  const huecoIni = (ini.getDay() + 6) % 7; // semana desde lunes
+  const celdas = [...Array(huecoIni).fill(null), ...Array.from({ length: nDias }, (_, i) => `${mes}-${String(i + 1).padStart(2, "0")}`)];
+  const mover = (n) => { const t = new Date(y, m - 1 + n, 1); setMes(`${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}`); };
+  const set = new Set(permitidos);
+  const nombre = ini.toLocaleDateString("es-MX", { month: "long", year: "numeric" });
+  return (
+    <div style={{ margin: "10px 0", padding: 10, borderRadius: 12, background: "rgba(128,128,128,.12)" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+        <button className="btn-ghost" style={{ padding: "4px 12px" }} onClick={() => mover(-1)}>‹</button>
+        <b style={{ textTransform: "capitalize" }}>{nombre}</b>
+        <button className="btn-ghost" style={{ padding: "4px 12px" }} onClick={() => mover(1)}>›</button>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(7,1fr)", gap: 4, textAlign: "center", fontSize: 11, opacity: .6, marginBottom: 4 }}>{["L", "M", "M", "J", "V", "S", "D"].map((x, i) => <div key={i}>{x}</div>)}</div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(7,1fr)", gap: 4 }}>
+        {celdas.map((f, i) => f === null ? <div key={i} /> : (
+          <button key={f} disabled={!set.has(f)} onClick={() => onElegir(f)} title={dias[f] ? `${dias[f].length} horarios` : "Sin horarios"}
+            style={{ padding: "8px 0", borderRadius: 8, fontSize: 13, fontWeight: valor === f ? 800 : 500, cursor: set.has(f) ? "pointer" : "default",
+              border: valor === f ? "2px solid #2721E8" : "1px solid transparent", background: valor === f ? "#2721E8" : set.has(f) ? "rgba(16,185,129,.22)" : "transparent",
+              color: valor === f ? "#fff" : "inherit", opacity: set.has(f) ? 1 : 0.28 }}>{Number(f.slice(8))}</button>))}
+      </div>
+      <div style={{ fontSize: 11, opacity: .6, marginTop: 6 }}>Verde = hay horarios libres{minimo ? ` · primera fecha permitida: ${fechaLarga(minimo)}` : ""}</div>
+    </div>
+  );
+}
+
 // Agendar la siguiente sesión: misma duración que la cita de hoy, horarios libres del Calendar de la sucursal.
 function AgendarSiguiente({ token, sucursal, cita, paquete, zonas, onListo }) {
   const [d, setD] = useState(null); const [err, setErr] = useState(""); const [dia, setDia] = useState(""); const [hora, setHora] = useState("");
@@ -44,9 +75,7 @@ function AgendarSiguiente({ token, sucursal, cita, paquete, zonas, onListo }) {
         <div style={{ fontWeight: 700 }}>Siguiente: {d.paquete} · sesión {d.siguiente}{d.total ? ` de ${d.total}` : ""}</div>
         <div style={{ fontSize: 12, opacity: .7 }}>Duración {d.duracionMin} min · mínimo 1 mes entre sesiones (desde {fechaLarga(d.minimo)})</div></>}
       {d.yaTiene.length > 0 && <div style={{ margin: "8px 0", padding: 8, borderRadius: 8, background: "rgba(245,158,11,.2)", fontSize: 13 }}>⚠️ Ya tiene cita: {d.yaTiene.map((y) => `${fechaLarga(y.fecha)} ${y.hora}`).join(", ")}. Si quieres cambiarla, muévela en Calendar; agendar otra la duplicaría.</div>}
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, margin: "10px 0" }}>
-        {dias.slice(0, 40).map((f) => <button key={f} className={dia === f ? "btn-blue" : "btn-ghost"} style={{ padding: "6px 10px", fontSize: 12 }} onClick={() => { setDia(f); setHora(""); }}>{fechaLarga(f)}</button>)}
-      </div>
+      <Calendario key={antes ? "antes" : "normal"} dias={d.dias} permitidos={dias} minimo={suelta ? null : d.minimo} valor={dia} onElegir={(f) => { setDia(f); setHora(""); }} />
       {!suelta && !antes && <button className="btn-ghost" style={{ fontSize: 12 }} onClick={() => setAntes(true)}>Ver también fechas antes del mes mínimo</button>}
       {dia && <div style={{ display: "flex", flexWrap: "wrap", gap: 6, margin: "10px 0" }}>
         {d.dias[dia].map((h) => <button key={h} className={hora === h ? "btn-blue" : "btn-ghost"} style={{ padding: "6px 12px" }} onClick={() => setHora(h)}>{h}</button>)}
