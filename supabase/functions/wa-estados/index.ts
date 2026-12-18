@@ -3,6 +3,8 @@
 // Protegido con un token en la URL (?k=WA_ESTADOS_KEY), porque Meta no manda nuestros headers.
 // Meta verifica el endpoint con GET ?hub.mode=subscribe&hub.verify_token=...&hub.challenge=...
 
+import { manejarMensajes } from "../_shared/recordatorio.ts";
+
 const env = (k: string) => Deno.env.get(k) ?? "";
 
 Deno.serve(async (req) => {
@@ -19,6 +21,7 @@ Deno.serve(async (req) => {
     const body = await req.json();
     const filas: Record<string, unknown>[] = [];
     for (const entry of body.entry ?? []) for (const ch of entry.changes ?? []) {
+      await manejarMensajes(ch.value); // botones del recordatorio de cita (Confirmo / Quiero reagendar)
       for (const s of ch.value?.statuses ?? []) {
         const err = s.errors?.[0];
         filas.push({

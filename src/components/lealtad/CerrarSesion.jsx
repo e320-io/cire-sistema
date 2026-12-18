@@ -3,6 +3,7 @@ import { apiTarjetas } from "../../lib/tarjetas.js";
 import { urlPreview } from "../../lib/lealtad.js";
 import { SUCURSALES_NAMES } from "../../lib/constantes.js";
 import SelloRecepcion from "./SelloRecepcion.jsx";
+import Potencias from "./Potencias.jsx";
 import CapturaPaquetes, { filasIniciales, errorFilas } from "./CapturaPaquetes.jsx";
 
 // Recepción escanea el QR de la clienta al terminar su sesión: ve la cita de HOY del Google Calendar, marca si se hicieron
@@ -93,6 +94,7 @@ export default function CerrarSesion({ session, token, onClose }) {
   const sucursal = session.rol === "sucursal" ? session.nombre : (d?.clienta?.sucursal || session.sucursales?.[0] || session.sucursalesPropias?.[0] || SUCURSALES_NAMES[0]); const [err, setErr] = useState(""); const [anterior, setAnterior] = useState(false);
   const [siguiente, setSiguiente] = useState(null); const [suelta, setSuelta] = useState(null); const [sel, setSel] = useState({}); const [confirmar, setConfirmar] = useState(null); const [busy, setBusy] = useState(false); const [listo, setListo] = useState(null);
 
+  const [verPot, setVerPot] = useState(false); // potencias del equipo (cosmetóloga)
   const [filas, setFilas] = useState(null); const [paqSel, setPaqSel] = useState(""); // captura de paquetes (Coapa)
   const cargar = async () => {
     setErr("");
@@ -159,8 +161,9 @@ export default function CerrarSesion({ session, token, onClose }) {
       <div style={{ maxWidth: 560, margin: "0 auto" }}>
         <Caja style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
           <div><div style={{ fontSize: 11, letterSpacing: 2, opacity: .6 }}>CERRAR SESIÓN DE HOY</div><div style={{ fontSize: 20, fontWeight: 700 }}>{d ? d.clienta.nombre : "…"}</div></div>
-          <button className="btn-ghost" onClick={onClose}>Cerrar ✕</button>
+          <div style={{ display: "flex", gap: 6 }}>{d && <button className="btn-ghost" onClick={() => setVerPot(true)}>⚡ Potencias</button>}<button className="btn-ghost" onClick={onClose}>Cerrar ✕</button></div>
         </Caja>
+        {verPot && <Potencias sucursal={sucursal} token={token} onClose={() => setVerPot(false)} />}
         {err && <Caja style={{ color: "#ff6b6b" }}>{err}</Caja>}
         {d && !d.captura && d.paquetes.length > 0 && <Caja>
           {d.paquetes.map((p, i) => <div key={i} style={{ marginBottom: i < d.paquetes.length - 1 ? 10 : 0 }}><b>{p.nombre}</b> · {p.sellos}{p.total ? ` de ${p.total}` : " sesiones"}<Barra sellos={p.sellos} total={p.total} /></div>)}
