@@ -1,6 +1,6 @@
 // Recordatorio de cita por WhatsApp: plantillas, envío y manejo de la respuesta de los botones.
 // La plantilla hay que crearla y aprobarla en Meta (scripts/crear-plantillas-recordatorio.mjs) antes de activar nada.
-// Al confirmar, la cita queda marcada con 🆗 en Google Calendar (la marca de "confirmada" del equipo); no se avisa a nadie por WhatsApp.
+// Al confirmar, la cita queda marcada con ✅ en Google Calendar (como lo hacen las sucursales); no se avisa a nadie por WhatsApp.
 
 export type PlantillaRec = { name: string; body: string; ejemplo: string[]; botones?: string[] };
 export const PLANTILLA_RECORDATORIO: PlantillaRec = {
@@ -80,16 +80,16 @@ async function responder(estado: "confirmada" | "reagendar", id: string, from: s
     ? `¡Gracias por confirmar, ${String(f.nombre ?? "").split(" ")[0] || ""}! 🩷 Te esperamos el ${cuando.toLowerCase()}.`.replace("  ", " ")
     : `Claro 🩷 Elige tu nuevo horario aquí: https://agenda.ciredepilacion.com/agendar/${f.sucursal}\nSi prefieres, también puedes responder este mensaje con el día y la hora que te acomodan y te ayudamos.`;
   await graph({ to: a, type: "text", text: { body: texto, preview_url: true } });
-  // Confirmó: se marca la cita en Google Calendar con 🆗 al inicio del título (no ✅: ese es "ya vino" y mueve los sellos de la tarjeta)
+  // Confirmó: se marca la cita en Google Calendar con ✅ al inicio del título, igual que lo hacen las sucursales al confirmar
   if (estado === "confirmada" && cfg?.calendar_id) {
     try {
       const tk = await tokenCalendario();
       const url = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(cfg.calendar_id)}/events/${encodeURIComponent(f.event_id)}`;
       const ev = await fetch(url, { headers: { Authorization: `Bearer ${tk}` } }).then((r) => r.json());
       const tit = String(ev.summary ?? "");
-      if (ev.id && ev.status !== "cancelled" && !tit.includes("🆗")) {
-        const r = await fetch(url, { method: "PATCH", headers: { Authorization: `Bearer ${tk}`, "Content-Type": "application/json" }, body: JSON.stringify({ summary: "🆗" + tit }) });
-        if (!r.ok) console.error("recordatorio: no pude marcar 🆗", r.status, (await r.text()).slice(0, 200));
+      if (ev.id && ev.status !== "cancelled" && !tit.includes("✅")) {
+        const r = await fetch(url, { method: "PATCH", headers: { Authorization: `Bearer ${tk}`, "Content-Type": "application/json" }, body: JSON.stringify({ summary: "✅" + tit }) });
+        if (!r.ok) console.error("recordatorio: no pude marcar ✅", r.status, (await r.text()).slice(0, 200));
       }
     } catch (e) { console.error("recordatorio: calendario", e); }
   }

@@ -53,7 +53,7 @@ Deno.serve(async (req) => {
       if (!["sesion", "valoracion", "cita_sin_detalle"].includes(c.categoria)) motivo = `categoría ${c.categoria}`;
       else if (!c.tel) motivo = "sin celular";
       else if (c.noLlego) motivo = "marcada como no llegó";
-      else if (c.confirmada) motivo = "ya confirmada a mano";
+      else if (c.confirmada || c.ok) motivo = "ya confirmada a mano (✅/🆗)";
       else if (!esLaser && c.categoria === "sesion") motivo = "no es láser (el texto habla de zona rasurada)";
       else if (vistos.has(c.tel)) motivo = "otra cita de la misma clienta ese día";
       if (!motivo) vistos.add(c.tel);
