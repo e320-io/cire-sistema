@@ -1,6 +1,6 @@
 // Pase de Apple Wallet (.pkpass) de la tarjeta de lealtad: contenido, manifiesto, firma PKCS#7 y empaquetado.
 // Las librerías (node-forge y fflate) se inyectan desde la función para poder probar este módulo en Node sin Deno.
-import { citaAbierta, corta, cuentaTxt, DOMINIO_EQUIPO, DOMINIO_PUBLICO, FONDO, FONDO_NEUTRO, ordenarPaquetes, sellosTxt, type ClientaFila, type PaqueteFila } from "./wallet-pase.ts";
+import { citaAbierta, corta, cuentaTxt, DOMINIO_EQUIPO, DOMINIO_PUBLICO, FONDO, FONDO_NEUTRO, ordenarPaquetes, sellosTxt, ultimaSesion, urlEvaluacion, type ClientaFila, type PaqueteFila } from "./wallet-pase.ts";
 import { IMAGENES } from "./wallet-apple-imagenes.ts";
 
 const hexRgb = (h: string) => { const n = parseInt(h.slice(1), 16); return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`; };
@@ -32,6 +32,12 @@ export function armarPassJson(a: { cfg: ConfigApple; clienta: ClientaFila; paque
   atras.push({ key: "ver", label: "Mi tarjeta completa", value: `${DOMINIO_PUBLICO}/tarjeta/${clienta.token}` });
   if (a.agendar && slug && activos.some(citaAbierta)) atras.push({ key: "agendar", label: "Agendar mi siguiente sesión", value: `${DOMINIO_PUBLICO}/agendar/${slug}?t=${clienta.token}` });
 
+  // Evaluación de la sesión: el valor lleva la fecha de la última sesión, así que cambia en cada sesión nueva y Wallet muestra el aviso (changeMessage)
+  const ult = ultimaSesion(a.paquetes);
+  const evaluacion = slug && ult ? (() => { const txt = `Sesión del ${corta(ult)} · califícanos`; const url = urlEvaluacion(slug, clienta.token);
+    return { key: "evaluacion", label: "¿Cómo te fue?", value: txt, attributedValue: `<a href='${url}'>${txt}</a>`, changeMessage: "¿Cómo te fue en tu sesión de hoy? Cuéntanos en un toque." }; })() : null;
+  if (evaluacion) atras.unshift(evaluacion as typeof atras[number]);
+
   const qr = { format: "PKBarcodeFormatQR", message: `${DOMINIO_EQUIPO}/r/${clienta.token}`, messageEncoding: "iso-8859-1", altText: "Muéstralo en recepción" };
   return {
     formatVersion: 1,
@@ -55,7 +61,7 @@ export function armarPassJson(a: { cfg: ConfigApple; clienta: ClientaFila; paque
         : { key: "principal", label: "TARJETA DE SESIONES", value: "Sin paquetes en curso" }],
       secondaryFields: primero ? [
         { key: "sellos", label: "SELLOS", value: sellosTxt(primero.sellos, primero.total && !primero.total_supuesto ? primero.total : null) },
-        { key: "proxima", label: "PRÓXIMA CITA", value: proxima, textAlignment: "PKTextAlignmentRight" },
+        { key: "proxima", label: "PRÓXIMA CITA", value: proxima, textAlignment: "PKTextAlignmentRight", changeMessage: "Tu próxima sesión: %@" },
       ] : [],
       auxiliaryFields: activos.length > 1 ? [{ key: "otros", label: "OTROS PAQUETES", value: `${activos.length - 1} más · ver al reverso` }] : [],
       backFields: atras,

@@ -5,7 +5,8 @@
 //   actualizar  (header x-sync-key) ?token=<t> | sin token = todos los pases ya registrados -> parchea en Google los que cambiaron.
 //
 // Secretos: GOOGLE_WALLET_ISSUER_ID, GOOGLE_WALLET_SA_JSON (llave de la cuenta de servicio con permiso de emisor), SYNC_KEY.
-import { armarObjeto, claseId, enlaceGuardar, firmarJwt, huella } from "../_shared/wallet-pase.ts";
+import { armarObjeto, claseId, enlaceGuardar, firmarJwt, huella, ultimaSesion, urlEvaluacion } from "../_shared/wallet-pase.ts";
+const fechaLarga = (f: string) => { const d = new Date(f + "T12:00:00"); return `${d.toLocaleDateString("es-MX", { weekday: "long", day: "numeric", month: "long", timeZone: "America/Mexico_City" })}`; };
 
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-sync-key", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const env = (k: string) => Deno.env.get(k) ?? "";
@@ -81,6 +82,28 @@ async function accion(b: Record<string, any>, req: Request) {
     const r = await sincronizar(H, issuer, c, null);
     return { url: await enlaceGuardar(sa, r.id) };
   }
+  if (b.accion === "mensaje") {
+    // Mensaje con notificación en el pase de la clienta (solo si ya agregó su pase). tipo: "evaluacion" (¿cómo te fue?) | "siguiente" (fecha y hora de la siguiente sesión).
+    if (!env("SYNC_KEY") || req.headers.get("x-sync-key") !== env("SYNC_KEY")) return new Response("no", { status: 401 });
+    const c = (await rows(`tarj_clientas?select=id,nombre,sucursal,token&token=eq.${enc(String(b.token ?? ""))}`))[0];
+    if (!c) falla("Tarjeta no encontrada.");
+    const reg = (await rows(`tarj_wallet_google?select=objeto_id&clienta_id=eq.${c.id}`))[0];
+    if (!reg) return { ok: true, enviado: false, motivo: "sin pase" };
+    const tipo = b.tipo === "siguiente" ? "siguiente" : "evaluacion";
+    const { ps, slug } = await datosPase(c);
+    const ult = ultimaSesion(ps) ?? "sin-fecha";
+    const referencia = tipo === "siguiente" ? `${ult}|${String(b.fecha ?? "")} ${String(b.hora ?? "")}` : ult;
+    const ya = await sb("tarj_wallet_mensajes?on_conflict=clienta_id,tipo,referencia", { method: "POST", headers: { Prefer: "resolution=ignore-duplicates,return=representation" }, body: JSON.stringify({ clienta_id: c.id, tipo, referencia }) });
+    const nuevo = await ya.json(); if (!Array.isArray(nuevo) || !nuevo.length) return { ok: true, enviado: false, motivo: "ya enviado" };
+    const nombre = String(c.nombre).split(/\s+/)[0];
+    const mensaje = tipo === "siguiente"
+      ? { header: "Tu siguiente sesión ya está agendada 📅", body: `${nombre}, te esperamos el ${fechaLarga(String(b.fecha))} a las ${String(b.hora)}.` }
+      : { header: "¿Cómo te fue hoy? 💙", body: `${nombre}, cuéntanos cómo estuvo tu sesión. Entra a tu tarjeta y toca "Califica tu sesión"${slug ? `: ${urlEvaluacion(slug, c.token)}` : "."}` };
+    const { sa } = credenciales(); const H = { Authorization: `Bearer ${await accessToken(sa)}` };
+    const r = await gw(H, "POST", `genericObject/${enc(reg.objeto_id)}/addMessage`, { message: { ...mensaje, messageType: "TEXT_AND_NOTIFY" } });
+    if (r.status !== 200) { await sb(`tarj_wallet_mensajes?clienta_id=eq.${c.id}&tipo=eq.${tipo}&referencia=eq.${enc(referencia)}`, { method: "DELETE", headers: { Prefer: "return=minimal" } }); throw new Error("addMessage " + r.status + " " + JSON.stringify(r.j).slice(0, 300)); }
+    return { ok: true, enviado: true, tipo };
+  }
   if (b.accion === "actualizar") {
     if (!env("SYNC_KEY") || req.headers.get("x-sync-key") !== env("SYNC_KEY")) return new Response("no", { status: 401 });
     const { issuer, sa } = credenciales(); const H = { Authorization: `Bearer ${await accessToken(sa)}` };
@@ -103,7 +126,7 @@ Deno.serve(async (req) => {
   try {
     const b = req.method === "POST" ? await req.json().catch(() => ({})) : {};
     const url = new URL(req.url);
-    for (const k of ["token", "accion"]) if (!b[k] && url.searchParams.get(k)) b[k] = url.searchParams.get(k);
+    for (const k of ["token", "accion", "tipo", "fecha", "hora"]) if (!b[k] && url.searchParams.get(k)) b[k] = url.searchParams.get(k);
     if (!b.accion && req.headers.get("x-sync-key")) b.accion = "actualizar";
     const r = await accion(b, req);
     return r instanceof Response ? r : json(r);

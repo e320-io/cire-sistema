@@ -43,6 +43,14 @@ export function ordenarPaquetes(todos: PaqueteFila[], ahoraMs = Date.now()) {
 export const cuentaTxt = (p: PaqueteFila) => (p.total && !p.total_supuesto ? `${p.sellos} de ${p.total}` : `${p.sellos} ${p.sellos === 1 ? "sesión" : "sesiones"}`);
 export const citaAbierta = (p: PaqueteFila) => p.estado === "activo" && !!p.total && !p.proxima && p.sellos < p.total;
 
+// Fecha (AAAA-MM-DD) de la última sesión realizada: la más reciente de sus paquetes que ya pasó
+export function ultimaSesion(ps: PaqueteFila[], hoy = new Date().toISOString().slice(0, 10)) {
+  const f = ps.map((p) => String(p.ultima ?? "").slice(0, 10)).filter((x) => x && x <= hoy).sort();
+  return f.length ? f[f.length - 1] : null;
+}
+// Enlace de la evaluación de la sesión: lleva el código de la tarjeta para saber quién calificó
+export const urlEvaluacion = (slug: string, token: string) => `${DOMINIO_PUBLICO}/opinion/${slug}?t=${token}`;
+
 export function armarObjeto(a: { issuer: string; clienta: ClientaFila; paquetes: PaqueteFila[]; slug?: string | null; agendar?: boolean; ahoraMs?: number }) {
   const { issuer, clienta, slug } = a;
   const { activos, completos } = ordenarPaquetes(a.paquetes, a.ahoraMs);
@@ -59,6 +67,8 @@ export function armarObjeto(a: { issuer: string; clienta: ClientaFila; paquetes:
   const uris = [{ id: "ver", uri: `${DOMINIO_PUBLICO}/tarjeta/${clienta.token}`, description: "Ver mi tarjeta completa" }];
   if (a.agendar && slug && activos.some(abierta)) uris.push({ id: "agendar", uri: `${DOMINIO_PUBLICO}/agendar/${slug}?t=${clienta.token}`, description: "Agendar mi siguiente sesión" });
 
+  const ult = ultimaSesion(a.paquetes);
+  if (slug && ult) uris.push({ id: "evaluar", uri: urlEvaluacion(slug, clienta.token), description: `Califica tu sesión del ${corta(ult)}` });
   const nombre = String(clienta.nombre).split(/\s+/)[0];
   return {
     id: objetoId(issuer, clienta.token),
