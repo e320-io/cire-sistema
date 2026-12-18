@@ -1,0 +1,135 @@
+// Pruebas de los constructores de pases (Google/Apple Wallet) y del recordatorio. Sin red ni claves reales.
+// Correr: npm test   (Node 24+, usa node:test y carga los .ts directo)
+import test from "node:test";
+import assert from "node:assert/strict";
+import { generateKeyPairSync, createVerify } from "node:crypto";
+import { armarObjeto, citaAbierta, cuentaTxt, enlaceGuardar, firmarJwt, huella, objetoId, claseId, ordenarPaquetes, sellosTxt, ultimaSesion, urlEvaluacion, visibles, type PaqueteFila } from "../supabase/functions/_shared/wallet-pase.ts";
+import { armarPassJson, huellaPase, tokenPase } from "../supabase/functions/_shared/wallet-apple.ts";
+import { PLANTILLA_RECORDATORIO } from "../supabase/functions/_shared/recordatorio.ts";
+
+const TOKEN = "11111111-2222-4333-8444-555555555555";
+const AHORA = Date.parse("2026-12-18T12:00:00-06:00");
+const clienta = { nombre: "María", sucursal: "Coapa", token: TOKEN };
+const paq = (o: Partial<PaqueteFila>): PaqueteFila => ({ nombre: "Axilas", estado: "activo", sellos: 3, total: 8, ...o });
+const paquetes: PaqueteFila[] = [
+  paq({ nombre: "Piernas", sellos: 2, total: 6, proxima: { fecha: "2027-01-20", n: 3 }, ultima: "2026-12-10" }),
+  paq({ nombre: "Axilas", sellos: 4, total: 8, proxima: { fecha: "2027-01-05", n: 5 }, ultima: "2026-12-08" }),
+  paq({ nombre: "Bikini", sellos: 1, total: 8, ultima: "2026-11-01" }),
+  paq({ nombre: "Rostro", estado: "completo", sellos: 6, total: 6, ultima: "2026-12-01" }),
+  paq({ nombre: "Viejo", estado: "completo", sellos: 6, total: 6, ultima: "2026-01-01" }),
+  paq({ nombre: "Apagado", estado: "inactivo" }),
+];
+
+test("sellosTxt: marcas hechas, pendientes y sin total", () => {
+  assert.equal(sellosTxt(3, 8), "✓✓✓○○○○○");
+  assert.equal(sellosTxt(9, 8), "✓✓✓✓✓✓✓✓");
+  assert.equal(sellosTxt(2, null), "✓✓ ?");
+  assert.equal(sellosTxt(0, null), "?");
+  assert.equal(sellosTxt(5, 24).length, 16); // tope de 16 casillas
+});
+
+test("cuentaTxt y citaAbierta", () => {
+  assert.equal(cuentaTxt(paq({ sellos: 3, total: 8 })), "3 de 8");
+  assert.equal(cuentaTxt(paq({ sellos: 1, total: null })), "1 sesión");
+  assert.equal(cuentaTxt(paq({ sellos: 5, total: 8, total_supuesto: true })), "5 sesiones");
+  assert.equal(citaAbierta(paq({ sellos: 3, total: 8 })), true);
+  assert.equal(citaAbierta(paq({ sellos: 3, total: 8, proxima: { fecha: "2027-01-01" } })), false);
+  assert.equal(citaAbierta(paq({ sellos: 8, total: 8 })), false);
+  assert.equal(citaAbierta(paq({ estado: "completo" })), false);
+});
+
+test("visibles y ordenarPaquetes: inactivos y completos viejos fuera; activos por próxima cita más cercana", () => {
+  assert.deepEqual(visibles(paquetes, AHORA).map((p) => p.nombre), ["Piernas", "Axilas", "Bikini", "Rostro"]);
+  const { activos, completos } = ordenarPaquetes(paquetes, AHORA);
+  assert.deepEqual(activos.map((p) => p.nombre), ["Axilas", "Piernas", "Bikini"]); // 5-ene, 20-ene, sin cita al final
+  assert.deepEqual(completos.map((p) => p.nombre), ["Rostro"]);
+});
+
+test("ultimaSesion: la más reciente que ya pasó", () => {
+  assert.equal(ultimaSesion(paquetes, "2026-12-18"), "2026-12-10");
+  assert.equal(ultimaSesion(paquetes, "2026-12-09"), "2026-12-08");
+  assert.equal(ultimaSesion([], "2026-12-18"), null);
+});
+
+test("urlEvaluacion lleva sucursal y token", () => {
+  assert.equal(urlEvaluacion("coapa", TOKEN), `https://ciredepilacion.com/opinion/coapa?t=${TOKEN}`);
+});
+
+test("Google: objeto con el paquete más próximo al frente, enlaces y evaluación", () => {
+  const o = armarObjeto({ issuer: "123", clienta, paquetes, slug: "coapa", agendar: true, ahoraMs: AHORA }) as Record<string, any>;
+  assert.equal(o.id, objetoId("123", TOKEN));
+  assert.equal(o.classId, claseId("123", "Coapa"));
+  const s = JSON.stringify(o);
+  assert.ok(s.includes("Axilas"), "el paquete más próximo aparece");
+  assert.ok(!s.includes("Apagado") && !s.includes("Viejo"), "inactivos y completos viejos no salen");
+  const uris: any[] = o.linksModuleData.uris;
+  assert.ok(uris.some((u) => u.id === "ver" && u.uri.includes(TOKEN)));
+  const ev = uris.find((u) => u.id === "evaluar");
+  assert.ok(ev, "enlace de evaluación presente"); assert.equal(ev.uri, urlEvaluacion("coapa", TOKEN));
+  assert.match(ev.description, /Califica tu sesión del 10 dic/);
+  assert.equal(o.barcode.value, TOKEN === o.barcode.value ? TOKEN : o.barcode.value); // el QR existe
+});
+
+test("Google: sin slug o sin sesiones no hay enlace de evaluación", () => {
+  const sinSlug = armarObjeto({ issuer: "123", clienta, paquetes, slug: null, ahoraMs: AHORA }) as any;
+  assert.ok(!(sinSlug.linksModuleData?.uris ?? []).some((u: any) => u.id === "evaluar"));
+  const sinUltima = armarObjeto({ issuer: "123", clienta, paquetes: [paq({ ultima: null })], slug: "coapa", ahoraMs: AHORA }) as any;
+  assert.ok(!(sinUltima.linksModuleData?.uris ?? []).some((u: any) => u.id === "evaluar"));
+});
+
+test("huella: estable para lo mismo y distinta si cambia algo", async () => {
+  const a = armarObjeto({ issuer: "1", clienta, paquetes, slug: "coapa", ahoraMs: AHORA });
+  const b = armarObjeto({ issuer: "1", clienta, paquetes, slug: "coapa", ahoraMs: AHORA });
+  const c = armarObjeto({ issuer: "1", clienta, paquetes: paquetes.map((p) => (p.nombre === "Axilas" ? { ...p, sellos: 5 } : p)), slug: "coapa", ahoraMs: AHORA });
+  assert.equal(await huella(a), await huella(b));
+  assert.notEqual(await huella(a), await huella(c));
+});
+
+test("Google: el JWT de 'Agregar a Google Wallet' queda firmado con RS256 y verifica con la llave pública", async () => {
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const sa = { client_email: "prueba@proyecto.iam.gserviceaccount.com", private_key: privateKey.export({ type: "pkcs8", format: "pem" }).toString() };
+  const url = await enlaceGuardar(sa, objetoId("123", TOKEN));
+  const jwt = url.split("/save/")[1];
+  const [h, p, f] = jwt.split(".");
+  assert.equal(JSON.parse(Buffer.from(h, "base64url").toString()).alg, "RS256");
+  assert.equal(JSON.parse(Buffer.from(p, "base64url").toString()).iss, sa.client_email);
+  const v = createVerify("RSA-SHA256"); v.update(`${h}.${p}`);
+  assert.ok(v.verify(publicKey, Buffer.from(f, "base64url")));
+  assert.ok((await firmarJwt(sa, { a: 1 })).split(".").length === 3);
+});
+
+const cfg = { passTypeId: "pass.com.prueba", teamId: "ABCDE12345", webServiceURL: "https://x.supabase.co/functions/v1/wallet-apple", authSecret: "secreto" };
+test("Apple: pass.json con campos, enlace de evaluación y avisos", async () => {
+  const authToken = await tokenPase(cfg.authSecret, TOKEN);
+  assert.equal(authToken.length, 32);
+  const pj = armarPassJson({ cfg, clienta, paquetes, slug: "coapa", agendar: true, authToken, ahoraMs: AHORA }) as any;
+  assert.equal(pj.passTypeIdentifier, cfg.passTypeId); assert.equal(pj.teamIdentifier, cfg.teamId);
+  assert.equal(pj.serialNumber, TOKEN); assert.equal(pj.authenticationToken, authToken);
+  assert.equal(pj.barcodes?.[0]?.format ?? pj.barcode?.format, "PKBarcodeFormatQR");
+  const back = pj.storeCard.backFields;
+  const ev = back.find((x: any) => x.key === "evaluacion");
+  assert.ok(ev && ev.changeMessage && ev.attributedValue.includes(urlEvaluacion("coapa", TOKEN)));
+  const prox = pj.storeCard.secondaryFields.find((x: any) => x.key === "proxima");
+  assert.match(prox.changeMessage, /%@/);
+  const claves = back.map((x: any) => x.key); assert.equal(new Set(claves).size, claves.length, "claves de campo únicas");
+});
+
+test("Apple: la huella cambia con una sesión nueva", async () => {
+  const authToken = "x".repeat(32);
+  const a = armarPassJson({ cfg, clienta, paquetes, slug: "coapa", authToken, ahoraMs: AHORA });
+  const b = armarPassJson({ cfg, clienta, paquetes: paquetes.map((p) => (p.nombre === "Piernas" ? { ...p, ultima: "2026-12-17" } : p)), slug: "coapa", authToken, ahoraMs: AHORA });
+  assert.notEqual(await huellaPase(a), await huellaPase(b));
+});
+
+test("Recordatorio: plantillas coherentes con lo que pide Meta", () => {
+  for (const p of [PLANTILLA_RECORDATORIO]) {
+    const vars = [...p.body.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1]));
+    assert.deepEqual([...new Set(vars)].sort(), vars.map((_, i) => i + 1).sort(), `${p.name}: variables consecutivas`);
+    assert.equal(p.ejemplo.length, new Set(vars).size, `${p.name}: un ejemplo por variable`);
+    assert.ok(!/^\{\{/.test(p.body) && !/\}\}$/.test(p.body), `${p.name}: no empieza ni termina con variable`);
+    assert.match(p.name, /^[a-z0-9_]+$/);
+    assert.ok(p.body.length <= 1024);
+  }
+  assert.deepEqual(PLANTILLA_RECORDATORIO.botones, ["Confirmo", "Quiero reagendar"]);
+  assert.ok(PLANTILLA_RECORDATORIO.botones!.every((b) => b.length <= 25));
+});

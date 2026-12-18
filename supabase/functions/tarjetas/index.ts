@@ -312,6 +312,39 @@ async function accion(b: Record<string, any>) {
       return { clienta: { nombre: c.nombre, sucursal: c.sucursal, token: c.token, estricta: c.estricta }, piloto: PILOTO.includes(c.sucursal), captura, capturados, validacion, combos, dia, citas, paquetes: resumen, abiertas };
     }
 
+    case "potencias_ver": {
+      // Cosmetóloga: zonas de la sesión de hoy, lo ya capturado hoy y las últimas potencias por zona (para partir de lo anterior).
+      await staff(b);
+      const { c } = await clientaPorToken(b.token);
+      if (b.sucursal !== c.sucursal) falla(`Esta clienta es de ${c.sucursal}. Inicia sesión con esa sucursal.`);
+      const dia = hoyMx();
+      const ps = (await rows(`tarj_paquetes?select=nombre,estado,sellos,sesiones,combo&clienta_id=eq.${c.id}&order=orden`)).filter(visible);
+      // deno-lint-ignore no-explicit-any
+      const deHoy = ps.flatMap((p: any) => (p.sesiones ?? []).filter((s: any) => s.fecha === dia).map((s: any) => ({ paquete: p.nombre, n: s.n ?? null, zonas: s.zonas ?? [] })));
+      const hist = await rows(`tarj_potencias?select=fecha,paquete,sesion_n,zona,valores,estado,razon&tarj_id=eq.${c.id}&order=fecha.desc&limit=80`);
+      return { clienta: { nombre: c.nombre, sucursal: c.sucursal }, dia, deHoy, hoy: hist.filter((x) => x.fecha === dia), anteriores: hist.filter((x) => x.fecha !== dia),
+        // deno-lint-ignore no-explicit-any
+        paquetes: ps.filter((p: any) => p.estado === "activo").map((p: any) => ({ nombre: p.nombre, sellos: p.sellos, incluye: p.combo?.incluye ?? null })) };
+    }
+    case "potencias_guardar": {
+      await staff(b);
+      const { c } = await clientaPorToken(b.token);
+      if (b.sucursal !== c.sucursal) falla(`Esta clienta es de ${c.sucursal}. Inicia sesión con esa sucursal.`);
+      if (!Array.isArray(b.items) || b.items.length > 30) falla("Datos no válidos.");
+      const dia = hoyMx(); const vistos = new Set<string>();
+      // deno-lint-ignore no-explicit-any
+      const filas = (b.items as any[]).map((x) => ({
+        tarj_id: c.id, fecha: dia, paquete: x.paquete ? String(x.paquete).slice(0, 120) : null, sesion_n: Number.isInteger(x.sesion_n) ? x.sesion_n : null,
+        zona: String(x.zona ?? "").trim().slice(0, 60), valores: String(x.valores ?? "").trim().slice(0, 30), estado: x.estado === "perdida" ? "perdida" : "realizada",
+        razon: x.razon ? String(x.razon).slice(0, 200) : null, capturado_por: String(b.usuario ?? "").slice(0, 60) || null,
+      })).filter((x) => x.zona && !vistos.has(x.zona) && (vistos.add(x.zona), true));
+      for (const f of filas) if (f.estado === "realizada" && !/^[\d.,]{1,6}(\s*[\/-]\s*[\d.,]{1,6}){0,3}$/.test(f.valores) && f.valores !== "") falla(`Potencia no válida en ${f.zona}: usa números como 000/000.`);
+      const d = await sb(`tarj_potencias?tarj_id=eq.${c.id}&fecha=eq.${dia}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+      if (!d.ok) throw new Error("tarj_potencias: " + (await d.text()).slice(0, 200));
+      if (filas.length) { const r = await sb("tarj_potencias", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify(filas) }); if (!r.ok) throw new Error("tarj_potencias: " + (await r.text()).slice(0, 200)); }
+      return { ok: true, guardadas: filas.length };
+    }
+
     case "validar_wallet": {
       // Recepción marca si la wallet calculada está bien o no. "No está bien" = se borra el registro calculado de esa clienta (queda guardado en tarj_revision como snapshot)
       // y su wallet pasa a armarse solo con lo que recepción capture (sync-tarjetas respeta eso).
