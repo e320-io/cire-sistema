@@ -176,6 +176,14 @@ const rango = (e: Ev): [number, number] =>
 
 // ---------- Identificar a la clienta ----------
 const sinAcentos = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+// ¿Este celular es de una clienta con paquete activo? (tarjetas de lealtad, de cualquier sucursal). Si la consulta falla, NO bloquea.
+async function esClientaActiva(tel: string): Promise<boolean> {
+  try {
+    const r = await sb(`tarj_clientas?select=id,tarj_paquetes!inner(id)&tel=eq.${tel}&tarj_paquetes.estado=eq.activo&limit=1`);
+    const rows = await r.json();
+    return r.ok && Array.isArray(rows) && rows.length > 0;
+  } catch (e) { console.error("esClientaActiva", e); return false; }
+}
 const tel10 = (t: string) => { const d = String(t ?? "").replace(/\D/g, ""); return d.length >= 10 ? d.slice(-10) : ""; };
 function coincide(e: Ev, nombre: string, tel: string): boolean {
   const titulo = e.summary ?? "";
@@ -653,6 +661,10 @@ async function accion(b: Record<string, string>) {
       const extras = venta ? await extrasPorIds(cfg, (b as unknown as { extraIds?: unknown }).extraIds) : [];
       const durMin = sv.duracionMin + extras.reduce((a, e) => a + e.duracionMin, 0);
       const servicio = [sv.nombre, ...extras.map((e) => `${e.nombre} (regalo)`)].join(" + ");
+
+      // Una clienta con paquete activo (según su tarjeta) NO agenda como "cita nueva": así no se salta las reglas de su siguiente sesión
+      // (sábados, espera mínima, una cita por paquete). Se salta solo con una compra en línea pagada. No depende de modo_pruebas.
+      if (!venta && await esClientaActiva(tel)) falla("Ya eres clienta de CIRE con un paquete activo 💖 Para agendar tu siguiente sesión elige «Agendar mi siguiente sesión» en esta misma página, o escríbenos por WhatsApp y con gusto te ayudamos.");
 
       // Antiabuso: máx. 3 reservas por celular al día, y no duplicar si esa misma persona ya tiene cita próxima.
       // (se omiten en agenda_sucursales.modo_pruebas = true, mientras se prueba el sistema)
