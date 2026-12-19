@@ -10,6 +10,7 @@
 //   hoy      { usuario, hash, sucursal }                 -> citas de HOY del calendario de la sucursal, ligadas a su tarjeta
 
 import { telDe, nombreDe } from "../_shared/calendario-clasificador.ts";
+import { duracionPaqueteLaser } from "../agenda-publica/duraciones.ts";
 
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const env = (k: string) => Deno.env.get(k) ?? "";
@@ -219,10 +220,10 @@ async function contextoClienta(b: Record<string, any>) {
   const p = opciones.find((x: any) => x.nombre === b.paquete) ?? (opciones.length === 1 ? opciones[0] : null);
   if (!p) return { ...base, mensaje: "Elige el paquete que quieres agendar." };
   if (futura) return { ...base, p, yaTiene: { fecha: ymd(Date.parse(futura.start.dateTime)), hora: hm(Date.parse(futura.start.dateTime)) }, mensaje: `Ya tienes una cita agendada el ${ymd(Date.parse(futura.start.dateTime))} a las ${hm(Date.parse(futura.start.dateTime))}. Si quieres cambiarla usa «Reagendar mi cita».` };
-  // duración: la de su última cita en el calendario
+  // duración: la de las zonas de su paquete (Axilas 15, French bikini 30…); si alguna zona no se reconoce, la de su última cita ✅; si no hay, 60
   // deno-lint-ignore no-explicit-any
   const ultima = mias.filter((e: any) => /✅/.test(e.summary ?? "")).sort((p: any, q: any) => q.start.dateTime.localeCompare(p.start.dateTime))[0];
-  const durMin = ultima ? Math.max(15, Math.round((Date.parse(ultima.end.dateTime) - Date.parse(ultima.start.dateTime)) / 60000)) : 60;
+  const durMin = duracionPaqueteLaser(p.nombre) ?? (ultima ? Math.max(15, Math.round((Date.parse(ultima.end.dateTime) - Date.parse(ultima.start.dateTime)) / 60000)) : 60);
   const desde = p.ultima ? addDays(String(p.ultima).slice(0, 10), minDias(c.sucursal)) : hoyMx();
   const minimo = desde > hoyMx() ? desde : hoyMx();
   const todos = huecos(cfg, evs, durMin); const dias: Record<string, string[]> = {};

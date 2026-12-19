@@ -64,6 +64,26 @@ export function duracionServicio(nombre: string, tipo: string, duracionCatalogo:
   return TIPOS[tipo]?.duracion ?? 60;
 }
 
+// Nombres cortos de zona como aparecen en las tarjetas -> clave de TIEMPOS_ZONA.laser
+const ALIAS_ZONA: Record<string, string> = {
+  "brazilian": "bikini brazilian", "bikini": "bikini basico", "rostro": "rostro completo", "piernas": "piernas completas",
+  "linea alba": "linea de abdomen", "orejitas": "orejas", "medio rostro": "medio rostro",
+};
+/** Duración de la siguiente sesión de un paquete de LÁSER según sus zonas ("Axilas y french bikini" = 15 + 30).
+ *  Devuelve null si alguna zona no se reconoce (quien llama usa entonces otra fuente, p. ej. la duración de su última sesión). */
+export function duracionPaqueteLaser(nombre: string): number | null {
+  const mapa = TIEMPOS_ZONA.laser;
+  const partes = normName(String(nombre ?? "").replace(/\([^)]*\)/g, "")).split(/\s+y\s+|\s*,\s*|\s*\+\s*/).filter(Boolean);
+  if (!partes.length) return null;
+  let total = 0;
+  for (const p of partes) {
+    const min = mapa[p] ?? mapa[ALIAS_ZONA[p] ?? ""];
+    if (min == null) return null;
+    total += min;
+  }
+  return total;
+}
+
 const PROMO_EXPIRY = new Date("2026-12-31T23:59:59-06:00"); // mismo valor que PROMO_EXPIRY en App.jsx
 export function precioVigente(precio: number, precioPromo: number | null, promoHasta: string | null): number {
   const limite = promoHasta ? new Date(promoHasta + "T23:59:59-06:00") : PROMO_EXPIRY;
