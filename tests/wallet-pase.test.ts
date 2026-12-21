@@ -166,3 +166,39 @@ test("Estrellas: el ticket de un paquete se reconoce y el anticipo no", () => {
   const re = /\(\d+\s*ses\)/i;
   assert.ok(re.test("Bikini Brazilian Mujer (8 ses)") && re.test("Mant. Axilas (4 ses)") && !re.test("Rostro completo"));
 });
+
+// ---- Fotos de avance ----
+import { calcularFotos, sesionesElegibles, fotosTxt, META_FOTOS, ZONAS_FOTO } from "../supabase/functions/_shared/fotos.ts";
+test("Fotos: solo las sesiones con foto VÁLIDA cuentan; 8 = premio; canje descuenta", () => {
+  const fs = (n: number, estado = "valida") => Array.from({ length: n }, (_, i) => ({ sesion_fecha: `2026-0${1 + (i % 9)}-1${i % 9}`, estado }));
+  const f = (n: number, estado = "valida") => Array.from({ length: n }, (_, i) => ({ sesion_fecha: `2026-${String(1 + Math.floor(i / 20)).padStart(2, "0")}-${String(1 + (i % 20)).padStart(2, "0")}`, estado }));
+  assert.equal(calcularFotos(f(3), 0).sesiones, 3);
+  assert.equal(calcularFotos([...f(3), ...f(2, "pendiente").map((x) => ({ ...x, sesion_fecha: "2027-01-0" + x.sesion_fecha.slice(-1) }))], 0).pendientes, 2);
+  assert.equal(calcularFotos(f(3, "rechazada"), 0).sesiones, 0);
+  assert.equal(calcularFotos([...f(2), ...f(2)], 0).sesiones, 2, "dos fotos de la misma sesión cuentan una vez");
+  const p8 = calcularFotos(f(META_FOTOS), 0); assert.equal(p8.disponibles, 1); assert.equal(p8.faltan, 0);
+  assert.equal(calcularFotos(f(META_FOTOS), 1).disponibles, 0);
+  assert.equal(calcularFotos(f(11), 1).faltan, 5);
+  assert.ok(fs);
+});
+test("Fotos: sesiones elegibles (hechas, últimos 21 días, sin foto)", () => {
+  const ps = [{ nombre: "Axilas", sesiones: [
+    { fecha: "2026-12-17", n: 3 }, { fecha: "2026-12-01", n: 2 }, { fecha: "2026-11-01", n: 1 },   // reciente, dentro de 21 días, fuera
+    { fecha: "2027-01-10", n: 4, fut: true }, { fecha: "2026-12-18", n: null, suelta: true },
+  ] }];
+  assert.deepEqual(sesionesElegibles(ps, [], "2026-12-18").map((x) => x.fecha), ["2026-12-17", "2026-12-01"]);
+  assert.deepEqual(sesionesElegibles(ps, [{ sesion_fecha: "2026-12-17", estado: "pendiente" }], "2026-12-18").map((x) => x.fecha), ["2026-12-01"]);
+  assert.deepEqual(sesionesElegibles(ps, [{ sesion_fecha: "2026-12-17", estado: "rechazada" }], "2026-12-18").map((x) => x.fecha), ["2026-12-17", "2026-12-01"], "una foto rechazada permite subir otra");
+});
+test("Fotos: sin zonas íntimas y textos del pase", () => {
+  assert.ok(!ZONAS_FOTO.some((z) => /bikini|brazilian|gl[uú]teo/i.test(z)));
+  assert.match(fotosTxt(null).body, /8/);
+  assert.match(fotosTxt(calcularFotos([], 0), true).body, /Hoy toca tu foto/);
+  const g = armarObjeto({ issuer: "1", clienta, paquetes, slug: "coapa", fotos: { progreso: calcularFotos([], 0), pendiente: true }, ahoraMs: AHORA }) as any;
+  assert.ok(g.textModulesData.some((m: any) => m.id === "fotos"));
+  assert.ok(g.linksModuleData.uris.some((u: any) => u.id === "foto" && u.uri.endsWith("#fotos")));
+  const sin = armarObjeto({ issuer: "1", clienta, paquetes, slug: "coapa", ahoraMs: AHORA }) as any;
+  assert.ok(!sin.linksModuleData.uris.some((u: any) => u.id === "foto"));
+  const a = armarPassJson({ cfg, clienta, paquetes, slug: "coapa", fotos: { progreso: calcularFotos([], 0), pendiente: true }, authToken: "x".repeat(32), ahoraMs: AHORA }) as any;
+  assert.ok(a.storeCard.backFields.find((x: any) => x.key === "fotos")?.changeMessage);
+});

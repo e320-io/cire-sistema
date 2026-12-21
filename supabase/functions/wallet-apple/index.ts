@@ -15,6 +15,7 @@
 // Secretos: APPLE_PASS_TYPE_ID, APPLE_TEAM_ID, APPLE_PASS_CERT_PEM, APPLE_PASS_KEY_PEM, APPLE_WWDR_PEM, APPLE_WALLET_AUTH_SECRET, SYNC_KEY.
 import forge from "npm:node-forge@1.3.1";
 import { estrellasDe } from "../_shared/estrellas.ts";
+import { fotosPase } from "../_shared/fotos.ts";
 import { zipSync } from "npm:fflate@0.8.2";
 import { armarPassJson, construirPkpass, hmacHex, huellaPase, tokenPase } from "../_shared/wallet-apple.ts";
 
@@ -52,7 +53,7 @@ async function pase(c: any) {
   const ps = await rows(`tarj_paquetes?select=nombre,estado,sellos,total,total_supuesto,mant,regalo,proxima,ultima&clienta_id=eq.${c.id}&order=orden`);
   const slug = (await rows(`agenda_sucursales?select=slug&nombre=eq.${enc(c.sucursal)}`))[0]?.slug ?? null;
   const conf = cfg();
-  const passJson = armarPassJson({ cfg: conf, clienta: { nombre: c.nombre, sucursal: c.sucursal, token: c.token }, paquetes: ps, slug, agendar: true, estrellas: await estrellasDe(rows, c.id).catch(() => null), authToken: await tokenPase(conf.authSecret, c.token) });
+  const passJson = armarPassJson({ cfg: conf, clienta: { nombre: c.nombre, sucursal: c.sucursal, token: c.token }, paquetes: ps, slug, agendar: true, estrellas: await estrellasDe(rows, c.id).catch(() => null), fotos: await fotosPase(rows, c.id, new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" })).catch(() => null), authToken: await tokenPase(conf.authSecret, c.token) });
   const h = await huellaPase(passJson);
   const prev = (await rows(`tarj_wallet_apple?select=huella,actualizado_en&clienta_id=eq.${c.id}`))[0];
   let actualizado = prev?.actualizado_en as string | undefined; let cambio = false;

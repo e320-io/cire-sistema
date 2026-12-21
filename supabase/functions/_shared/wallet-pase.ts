@@ -2,6 +2,7 @@
 // Sin dependencias de Deno: se puede probar en Node.
 
 import { estrellasTxt, type Estrellas } from "./estrellas.ts";
+import { fotosTxt, type FotosPase } from "./fotos.ts";
 export const DOMINIO_PUBLICO = "https://ciredepilacion.com";
 export const DOMINIO_EQUIPO = "https://ciredepilacion.com/sistema";
 export const ORIGENES = ["https://ciredepilacion.com", "https://sistema.ciredepilacion.com", "https://agenda.ciredepilacion.com"];
@@ -52,7 +53,7 @@ export function ultimaSesion(ps: PaqueteFila[], hoy = new Date().toISOString().s
 // Enlace de la evaluación de la sesión: lleva el código de la tarjeta para saber quién calificó
 export const urlEvaluacion = (slug: string, token: string) => `${DOMINIO_PUBLICO}/opinion/${slug}?t=${token}`;
 
-export function armarObjeto(a: { issuer: string; clienta: ClientaFila; paquetes: PaqueteFila[]; slug?: string | null; agendar?: boolean; estrellas?: Estrellas | null; ahoraMs?: number }) {
+export function armarObjeto(a: { issuer: string; clienta: ClientaFila; paquetes: PaqueteFila[]; slug?: string | null; agendar?: boolean; estrellas?: Estrellas | null; fotos?: FotosPase | null; ahoraMs?: number }) {
   const { issuer, clienta, slug } = a;
   const { activos, completos } = ordenarPaquetes(a.paquetes, a.ahoraMs);
   const cuenta = cuentaTxt, abierta = citaAbierta;
@@ -64,11 +65,13 @@ export function armarObjeto(a: { issuer: string; clienta: ClientaFila; paquetes:
       (p.proxima ? `Próxima: ${p.proxima.n != null ? `sesión ${p.proxima.n} · ` : ""}${corta(p.proxima.fecha)}` : abierta(p) ? "Cita abierta: agenda tu siguiente sesión" : "")).trim(),
   }));
   { const e = estrellasTxt(a.estrellas); modulos.push({ id: "estrellas", header: e.header, body: e.body }); }
+  { const f = fotosTxt(a.fotos?.progreso, !!a.fotos?.pendiente); modulos.push({ id: "fotos", header: f.header, body: f.body }); }
   if (completos.length) modulos.push({ id: "completos", header: "Paquetes completos 🎉", body: completos.slice(0, 4).map((p) => p.nombre).join(" · ") });
 
   const uris = [{ id: "ver", uri: `${DOMINIO_PUBLICO}/tarjeta/${clienta.token}`, description: "Ver mi tarjeta completa" }];
   if (a.agendar && slug && activos.some(abierta)) uris.push({ id: "agendar", uri: `${DOMINIO_PUBLICO}/agendar/${slug}?t=${clienta.token}`, description: "Agendar mi siguiente sesión" });
 
+  if (a.fotos?.pendiente) uris.push({ id: "foto", uri: `${DOMINIO_PUBLICO}/tarjeta/${clienta.token}#fotos`, description: "Subir mi foto de avance 📸" });
   const ult = ultimaSesion(a.paquetes);
   if (slug && ult) uris.push({ id: "evaluar", uri: urlEvaluacion(slug, clienta.token), description: `Califica tu sesión del ${corta(ult)}` });
   const nombre = String(clienta.nombre).split(/\s+/)[0];

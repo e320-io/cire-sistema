@@ -11,6 +11,7 @@
 
 import { telDe, nombreDe } from "../_shared/calendario-clasificador.ts";
 import { estrellasDe, MIN_TICKET_PAQUETE, PREMIOS } from "../_shared/estrellas.ts";
+import { calcularFotos, fotosDe, MAX_POR_DIA, MAX_POR_SESION, META_FOTOS, PREMIO_FOTOS, sesionesElegibles, ZONAS_FOTO } from "../_shared/fotos.ts";
 import { duracionPaqueteLaser } from "../agenda-publica/duraciones.ts";
 
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
@@ -266,6 +267,37 @@ async function revisarReferidas(referenteId?: string) {
   return n;
 }
 
+// ---------- Fotos de avance (bucket privado "avances") ----------
+const ST = () => `${env("SUPABASE_URL")}/storage/v1`;
+const stH = () => ({ apikey: env("SUPABASE_SERVICE_ROLE_KEY"), Authorization: `Bearer ${env("SUPABASE_SERVICE_ROLE_KEY")}` });
+async function urlsFirmadas(paths: string[]): Promise<Record<string, string>> {
+  if (!paths.length) return {};
+  const r = await fetch(`${ST()}/object/sign/avances`, { method: "POST", headers: { ...stH(), "Content-Type": "application/json" }, body: JSON.stringify({ expiresIn: 3600, paths }) });
+  const j = await r.json(); if (!r.ok || !Array.isArray(j)) return {};
+  // deno-lint-ignore no-explicit-any
+  return Object.fromEntries(j.filter((x: any) => x.signedURL).map((x: any) => [x.path, `${env("SUPABASE_URL")}/storage/v1${x.signedURL}`]));
+}
+// deno-lint-ignore no-explicit-any
+async function fotosPropias(c: any) {
+  const fs = await rows(`tarj_fotos?select=id,sesion_fecha,sesion_n,paquete,zona,path,comentario,estado,creado_en&tarj_id=eq.${c.id}&order=sesion_fecha.desc,creado_en.desc&limit=60`);
+  const urls = await urlsFirmadas(fs.map((f) => f.path));
+  return fs.map((f) => ({ id: f.id, fecha: f.sesion_fecha, n: f.sesion_n, paquete: f.paquete, zona: f.zona, comentario: f.comentario, estado: f.estado, url: urls[f.path] ?? null }));
+}
+// deno-lint-ignore no-explicit-any
+async function estadoFotos(c: any) {
+  const ps = (await rows(`tarj_paquetes?select=nombre,estado,sesiones,ultima&clienta_id=eq.${c.id}&order=orden`)).filter(visible);
+  const fs = await rows(`tarj_fotos?select=sesion_fecha,estado&tarj_id=eq.${c.id}`);
+  const canj = await rows(`tarj_premios?select=id&tarj_id=eq.${c.id}&origen=eq.fotos`);
+  const consent = (await rows(`tarj_fotos_consentimiento?select=aceptado_en&tarj_id=eq.${c.id}`))[0] ?? null;
+  return { consentido: !!consent, progreso: calcularFotos(fs, canj.length), elegibles: sesionesElegibles(ps, fs, hoyMx()), zonas: ZONAS_FOTO, premio: PREMIO_FOTOS, meta: META_FOTOS, fotos: await fotosPropias(c) };
+}
+async function clientaPublicada(t: unknown) {
+  if (!/^[0-9a-f-]{36}$/i.test(String(t ?? ""))) falla("Tarjeta no encontrada.");
+  const c = (await rows(`tarj_clientas?select=*&token=eq.${t}`))[0]; if (!c) falla("Tarjeta no encontrada.");
+  if (!c.publicada) falla("Tu tarjeta aún no está disponible.");
+  return c;
+}
+
 // deno-lint-ignore no-explicit-any
 async function accion(b: Record<string, any>) {
   switch (b.accion) {
@@ -407,6 +439,64 @@ async function accion(b: Record<string, any>) {
     case "referidas_revisar": {
       if (!b._sync) falla("No autorizado.");
       return { ok: true, abonadas: await revisarReferidas() };
+    }
+    case "fotos_estado": return await estadoFotos(await clientaPublicada(b.token));
+    case "foto_subir": {
+      const c = await clientaPublicada(b.token);
+      if (b.consentimiento === true) await sb("tarj_fotos_consentimiento?on_conflict=tarj_id", { method: "POST", headers: { Prefer: "resolution=ignore-duplicates,return=minimal" }, body: JSON.stringify({ tarj_id: c.id }) });
+      if (!(await rows(`tarj_fotos_consentimiento?select=tarj_id&tarj_id=eq.${c.id}`)).length) falla("Para subir fotos necesitamos tu autorización.");
+      const fecha = String(b.sesion_fecha ?? ""); if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) falla("Elige la sesión de tu foto.");
+      const ps = (await rows(`tarj_paquetes?select=nombre,estado,sesiones,ultima&clienta_id=eq.${c.id}&order=orden`)).filter(visible);
+      const previas = await rows(`tarj_fotos?select=sesion_fecha,estado,creado_en&tarj_id=eq.${c.id}`);
+      const sesion = sesionesElegibles(ps, previas.filter((f) => f.sesion_fecha !== fecha), hoyMx()).find((x) => x.fecha === fecha) ?? falla("Esa sesión ya no admite foto (pasaron más de 21 días) o todavía no se realiza.");
+      if (previas.filter((f) => f.sesion_fecha === fecha && f.estado !== "rechazada").length >= MAX_POR_SESION) falla(`Ya subiste ${MAX_POR_SESION} fotos de esta sesión.`);
+      if (previas.filter((f) => String(f.creado_en).slice(0, 10) === new Date().toISOString().slice(0, 10)).length >= MAX_POR_DIA) falla("Ya subiste varias fotos hoy. Mañana puedes seguir.");
+      const zona = ZONAS_FOTO.includes(String(b.zona)) ? String(b.zona) : "Otra";
+      const m = String(b.imagen ?? "").match(/^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/); if (!m) falla("La foto no es válida. Intenta de nuevo.");
+      const bin = Uint8Array.from(atob(m![1]), (ch) => ch.charCodeAt(0));
+      if (bin.length > 1_800_000) falla("La foto es muy pesada. Intenta con otra.");
+      if (!(bin[0] === 0xff && bin[1] === 0xd8)) falla("La foto no es válida. Intenta de nuevo.");
+      const path = `${c.id}/${fecha}-${crypto.randomUUID().slice(0, 8)}.jpg`;
+      const up = await fetch(`${ST()}/object/avances/${path}`, { method: "POST", headers: { ...stH(), "Content-Type": "image/jpeg" }, body: bin });
+      if (!up.ok) throw new Error("storage: " + (await up.text()).slice(0, 200));
+      const r = await sb("tarj_fotos", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ tarj_id: c.id, sesion_fecha: fecha, sesion_n: sesion.n, paquete: sesion.paquete, zona, path, comentario: String(b.comentario ?? "").trim().slice(0, 500) || null }) });
+      if (!r.ok) { await fetch(`${ST()}/object/avances/${path}`, { method: "DELETE", headers: stH() }); throw new Error("tarj_fotos: " + (await r.text()).slice(0, 200)); }
+      return await estadoFotos(c);
+    }
+    case "foto_borrar": {
+      const c = await clientaPublicada(b.token);
+      const f = (await rows(`tarj_fotos?select=id,path&id=eq.${enc(String(b.id ?? ""))}&tarj_id=eq.${c.id}`))[0]; if (!f) falla("Foto no encontrada.");
+      await fetch(`${ST()}/object/avances/${f.path}`, { method: "DELETE", headers: stH() });
+      await sb(`tarj_fotos?id=eq.${f.id}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+      return await estadoFotos(c);
+    }
+    case "fotos_staff": {
+      // Recepción / cosmetóloga: fotos de la clienta escaneada y su avance hacia el premio
+      await staff(b);
+      const { c } = await clientaPorToken(b.token);
+      const fs = await rows(`tarj_fotos?select=id,sesion_fecha,sesion_n,paquete,zona,path,comentario,estado,revisado_por&tarj_id=eq.${c.id}&order=sesion_fecha.desc,creado_en.desc&limit=60`);
+      const urls = await urlsFirmadas(fs.map((f) => f.path));
+      const prog = await fotosDe(rows, c.id);
+      return { clienta: c.nombre, progreso: prog, premio: PREMIO_FOTOS, fotos: fs.map((f) => ({ id: f.id, fecha: f.sesion_fecha, n: f.sesion_n, paquete: f.paquete, zona: f.zona, comentario: f.comentario, estado: f.estado, revisado_por: f.revisado_por, url: urls[f.path] ?? null })) };
+    }
+    case "foto_revisar": {
+      await staff(b);
+      if (!["valida", "rechazada", "pendiente"].includes(b.estado)) falla("Estado no válido.");
+      const f = (await rows(`tarj_fotos?select=id,tarj_id&id=eq.${enc(String(b.id ?? ""))}`))[0]; if (!f) falla("Foto no encontrada.");
+      const r = await sb(`tarj_fotos?id=eq.${f.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ estado: b.estado, revisado_por: String(b.usuario ?? "").slice(0, 60) || null, revisado_en: new Date().toISOString() }) });
+      if (!r.ok) throw new Error("tarj_fotos: " + (await r.text()).slice(0, 200));
+      const t = (await rows(`tarj_clientas?select=token&id=eq.${f.tarj_id}`))[0]; if (t) await avisarWallets(t.token);
+      return { ok: true };
+    }
+    case "foto_premio_canjear": {
+      await staff(b);
+      const { c } = await clientaPorToken(b.token);
+      const prog = await fotosDe(rows, c.id);
+      if (prog.disponibles < 1) falla(`Le faltan ${prog.faltan} sesiones con foto para su ${PREMIO_FOTOS.toLowerCase()}.`);
+      const r = await sb("tarj_premios", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ tarj_id: c.id, tipo: "facial", estrellas: 0, origen: "fotos", canjeado_por: String(b.usuario ?? "").slice(0, 60) || null }) });
+      if (!r.ok) throw new Error("tarj_premios: " + (await r.text()).slice(0, 200));
+      await avisarWallets(c.token);
+      return { ok: true, progreso: await fotosDe(rows, c.id) };
     }
     case "potencias_ver": {
       // Cosmetóloga: zonas de la sesión de hoy, lo ya capturado hoy y las últimas potencias por zona (para partir de lo anterior).

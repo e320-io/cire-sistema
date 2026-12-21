@@ -3,6 +3,7 @@ import QRCode from "qrcode";
 import { C, S, FONT, estiloTema, fechaLarga, cap } from "../agenda/ui.jsx";
 import LogoCire from "../agenda/LogoCire.jsx";
 import TarjetaAnterior from "./TarjetaAnterior.jsx";
+import FotosAvance from "./FotosAvance.jsx";
 import { tokenDe, urlPreview } from "../../lib/lealtad.js";
 import { apiTarjetas, apiWalletGoogle, apiWalletApple, urlPaseApple } from "../../lib/tarjetas.js";
 import { rutaLimpia, DOMINIO_PUBLICO } from "../../lib/dominios.js";
@@ -178,6 +179,7 @@ export default function TarjetaPublica() {
           <div style={{ color: "#fff", fontSize: 18, fontWeight: 700, margin: "0 4px 12px" }}>Hola, {d.nombre} 👋</div>
           {activos.length === 0 && <div style={S.pildora}>No tienes paquetes en curso. Cuando tengas uno, aquí verás tus sellos.</div>}
           {activos.map((p, i) => <Paquete key={i} p={p} T={T} />)}
+          {!preview && <FotosAvance token={token} T={T} />}
           {!preview && <Estrellas e={d.estrellas} T={T} />}
           {d.agendar && d.slug && activos.some((p) => p.citaAbierta) && <a href={`${DOMINIO_PUBLICO}/agendar/${d.slug}?t=${token}`} style={{ ...S.boton(true), display: "block", textAlign: "center", textDecoration: "none", boxSizing: "border-box", marginBottom: 12 }}>📅 Agendar mi siguiente sesión</a>}
           {!esIOS && googleListo && activos.length > 0 && <div style={{ marginBottom: 14 }}>
