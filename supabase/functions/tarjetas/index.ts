@@ -463,8 +463,9 @@ async function accion(b: Record<string, any>) {
       const path = `${c.id}/${fecha}-${crypto.randomUUID().slice(0, 8)}.jpg`;
       const up = await fetch(`${ST()}/object/avances/${path}`, { method: "POST", headers: { ...stH(), "Content-Type": "image/jpeg" }, body: bin });
       if (!up.ok) throw new Error("storage: " + (await up.text()).slice(0, 200));
-      const r = await sb("tarj_fotos", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ tarj_id: c.id, sesion_fecha: fecha, sesion_n: sesion.n, paquete: sesion.paquete, zona, path, comentario: String(b.comentario ?? "").trim().slice(0, 500) || null }) });
+      const r = await sb("tarj_fotos", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ tarj_id: c.id, sesion_fecha: fecha, sesion_n: sesion.n, paquete: sesion.paquete, zona, path, estado: "valida", comentario: String(b.comentario ?? "").trim().slice(0, 500) || null }) }); // cuenta desde que se sube; el equipo solo la quita si algo está mal
       if (!r.ok) { await fetch(`${ST()}/object/avances/${path}`, { method: "DELETE", headers: stH() }); throw new Error("tarj_fotos: " + (await r.text()).slice(0, 200)); }
+      await avisarWallets(c.token); // el pase muestra el avance al momento
       return await estadoFotos(c);
     }
     case "foto_permiso": {

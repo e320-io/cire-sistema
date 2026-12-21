@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { apiTarjetas } from "../../lib/tarjetas.js";
 
 // Equipo (al escanear la tarjeta): fotos de avance de la clienta por sesión, con su comentario. Se marca cada foto como válida o no
-// (solo las válidas cuentan para el premio) y se canjea el facial de regalo al completar 8 sesiones.
+// Las fotos cuentan desde que se suben; el equipo solo quita las que no sirven (no cuentan para el premio) y canjea el facial al completar 8 sesiones.
 const Caja = ({ children, style }) => <div className="glass" style={{ padding: 16, marginBottom: 12, ...style }}>{children}</div>;
 const fecha = (f) => new Date(f + "T12:00:00").toLocaleDateString("es-MX", { day: "numeric", month: "short" });
 
@@ -21,7 +21,7 @@ export default function FotosStaff({ sucursal, token }) {
   return (
     <Caja>
       <div style={{ fontSize: 11, letterSpacing: 2, opacity: .6, marginBottom: 6 }}>FOTOS DE AVANCE 📸</div>
-      <div style={{ marginBottom: 8 }}>Sesiones con foto válida: <b>{p.sesiones % p.meta + (p.disponibles > 0 ? p.meta : 0)} de {p.meta}</b>{p.pendientes ? <span style={{ opacity: .7 }}> · {p.pendientes} por revisar</span> : null}</div>
+      <div style={{ marginBottom: 8 }}>Sesiones con foto: <b>{p.sesiones % p.meta + (p.disponibles > 0 ? p.meta : 0)} de {p.meta}</b>{p.pendientes ? <span style={{ opacity: .7 }}> · {p.pendientes} en revisión</span> : null}</div>
       <div style={{ fontSize: 12, marginBottom: 8, padding: "6px 10px", borderRadius: 8, background: d.publicitario ? "rgba(16,185,129,.15)" : "rgba(128,128,128,.15)" }}>
         {d.publicitario ? "📣 Autorizó el uso ANÓNIMO de sus fotos en publicidad, redes y sitio web. Nunca con nombre; si es rostro, recortar o tapar." : "🔒 NO autorizó usar sus fotos en publicidad: solo seguimiento interno."}
       </div>
@@ -32,10 +32,9 @@ export default function FotosStaff({ sucursal, token }) {
           {f.url ? <img src={f.url} alt="" onClick={() => setGrande(f)} style={{ width: "100%", aspectRatio: "3/4", objectFit: "cover", borderRadius: 8, cursor: "zoom-in", display: "block", opacity: f.estado === "rechazada" ? .4 : 1 }} /> : <div style={{ aspectRatio: "3/4", background: "rgba(128,128,128,.2)", borderRadius: 8 }} />}
           <div style={{ fontSize: 11, marginTop: 2 }}>{fecha(f.fecha)}{f.n ? ` · #${f.n}` : ""} · {f.zona}</div>
           {f.comentario && <div style={{ fontSize: 11, opacity: .8, fontStyle: "italic" }}>“{f.comentario}”</div>}
-          <div style={{ display: "flex", gap: 4, marginTop: 4 }}>
-            <button className="btn-ghost" disabled={busy || f.estado === "valida"} onClick={() => revisar(f.id, "valida")} style={{ flex: 1, padding: "2px 0", color: f.estado === "valida" ? "#10b981" : undefined }}>✅</button>
-            <button className="btn-ghost" disabled={busy || f.estado === "rechazada"} onClick={() => revisar(f.id, "rechazada")} style={{ flex: 1, padding: "2px 0", color: f.estado === "rechazada" ? "#f59e0b" : undefined }}>✖</button>
-          </div>
+          {f.estado === "rechazada"
+            ? <button className="btn-ghost" disabled={busy} onClick={() => revisar(f.id, "valida")} style={{ width: "100%", padding: "2px 0", marginTop: 4, fontSize: 12 }}>↩ Volver a contar</button>
+            : <button className="btn-ghost" disabled={busy} onClick={() => confirm("¿Quitar esta foto del avance? (no cuenta para el premio)") && revisar(f.id, "rechazada")} style={{ width: "100%", padding: "2px 0", marginTop: 4, fontSize: 12 }}>✖ No cuenta</button>}
         </div>)}
       </div>
       {grande && <div onClick={() => setGrande(null)} style={{ position: "fixed", inset: 0, zIndex: 1300, background: "rgba(0,0,0,.88)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: 16, cursor: "zoom-out" }}>
