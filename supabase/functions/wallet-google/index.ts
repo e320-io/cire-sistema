@@ -6,6 +6,7 @@
 //
 // Secretos: GOOGLE_WALLET_ISSUER_ID, GOOGLE_WALLET_SA_JSON (llave de la cuenta de servicio con permiso de emisor), SYNC_KEY.
 import { estrellasDe } from "../_shared/estrellas.ts";
+import { fotosPase } from "../_shared/fotos.ts";
 import { armarObjeto, claseId, enlaceGuardar, firmarJwt, huella, ultimaSesion, urlEvaluacion } from "../_shared/wallet-pase.ts";
 const fechaLarga = (f: string) => { const d = new Date(f + "T12:00:00"); return `${d.toLocaleDateString("es-MX", { weekday: "long", day: "numeric", month: "long", timeZone: "America/Mexico_City" })}`; };
 
@@ -40,7 +41,7 @@ async function staff(b: Record<string, string>) {
 async function datosPase(c: any) {
   const ps = await rows(`tarj_paquetes?select=nombre,estado,sellos,total,total_supuesto,mant,regalo,proxima,ultima&clienta_id=eq.${c.id}&order=orden`);
   const suc = (await rows(`agenda_sucursales?select=slug&nombre=eq.${enc(c.sucursal)}`))[0];
-  return { ps, slug: suc?.slug ?? null, estrellas: await estrellasDe(rows, c.id).catch(() => null) };
+  return { ps, slug: suc?.slug ?? null, estrellas: await estrellasDe(rows, c.id).catch(() => null), fotos: await fotosPase(rows, c.id, new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" })).catch(() => null) };
 }
 async function gw(H: Record<string, string>, method: string, path: string, body?: unknown) {
   const r = await fetch(`${WALLET}/${path}`, { method, headers: { ...H, "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
@@ -57,8 +58,8 @@ async function asegurarClase(H: Record<string, string>, issuer: string, sucursal
 // Crea el objeto en Google (o lo parcha si ya existe) y lo registra para las actualizaciones diarias
 // deno-lint-ignore no-explicit-any
 async function sincronizar(H: Record<string, string>, issuer: string, c: any, previa?: { huella: string } | null) {
-  const { ps, slug, estrellas } = await datosPase(c);
-  const obj = armarObjeto({ issuer, clienta: { nombre: c.nombre, sucursal: c.sucursal, token: c.token }, paquetes: ps, slug, agendar: true, estrellas });
+  const { ps, slug, estrellas, fotos } = await datosPase(c);
+  const obj = armarObjeto({ issuer, clienta: { nombre: c.nombre, sucursal: c.sucursal, token: c.token }, paquetes: ps, slug, agendar: true, estrellas, fotos });
   const h = await huella(obj);
   if (previa && previa.huella === h) return { id: obj.id, cambio: false };
   await asegurarClase(H, issuer, c.sucursal);

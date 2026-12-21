@@ -2,6 +2,7 @@
 // Las librerías (node-forge y fflate) se inyectan desde la función para poder probar este módulo en Node sin Deno.
 import { citaAbierta, corta, cuentaTxt, DOMINIO_EQUIPO, DOMINIO_PUBLICO, FONDO, FONDO_NEUTRO, ordenarPaquetes, sellosTxt, ultimaSesion, urlEvaluacion, type ClientaFila, type PaqueteFila } from "./wallet-pase.ts";
 import { estrellasTxt, type Estrellas } from "./estrellas.ts";
+import { fotosTxt, type FotosPase } from "./fotos.ts";
 import { IMAGENES } from "./wallet-apple-imagenes.ts";
 
 const hexRgb = (h: string) => { const n = parseInt(h.slice(1), 16); return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`; };
@@ -16,7 +17,7 @@ export async function hmacHex(secret: string, texto: string) {
 }
 export const tokenPase = async (secret: string, serial: string) => (await hmacHex(secret, "apple:" + serial)).slice(0, 32);
 
-export function armarPassJson(a: { cfg: ConfigApple; clienta: ClientaFila; paquetes: PaqueteFila[]; slug?: string | null; agendar?: boolean; estrellas?: Estrellas | null; authToken: string; ahoraMs?: number }) {
+export function armarPassJson(a: { cfg: ConfigApple; clienta: ClientaFila; paquetes: PaqueteFila[]; slug?: string | null; agendar?: boolean; estrellas?: Estrellas | null; fotos?: FotosPase | null; authToken: string; ahoraMs?: number }) {
   const { cfg, clienta, slug } = a;
   const { activos, completos } = ordenarPaquetes(a.paquetes, a.ahoraMs);
   const primero = activos[0];
@@ -31,6 +32,7 @@ export function armarPassJson(a: { cfg: ConfigApple; clienta: ClientaFila; paque
   })).map((f) => ({ ...f, value: f.value.trim() }));
   if (completos.length) atras.push({ key: "completos", label: "Paquetes completos 🎉", value: completos.slice(0, 4).map((p) => p.nombre).join(" · ") });
   { const e = estrellasTxt(a.estrellas); atras.push({ key: "estrellas", label: e.header, value: e.body, ...(a.estrellas && a.estrellas.ganadas > 0 ? { changeMessage: "Tus estrellas: %@" } : {}) } as typeof atras[number]); }
+  { const f = fotosTxt(a.fotos?.progreso, !!a.fotos?.pendiente); atras.push({ key: "fotos", label: f.header, value: f.body + `\n${DOMINIO_PUBLICO}/tarjeta/${clienta.token}#fotos`, ...(a.fotos?.pendiente ? { changeMessage: "📸 Hoy toca tu foto de avance" } : {}) } as typeof atras[number]); }
   atras.push({ key: "ver", label: "Mi tarjeta completa", value: `${DOMINIO_PUBLICO}/tarjeta/${clienta.token}` });
   if (a.agendar && slug && activos.some(citaAbierta)) atras.push({ key: "agendar", label: "Agendar mi siguiente sesión", value: `${DOMINIO_PUBLICO}/agendar/${slug}?t=${clienta.token}` });
 
