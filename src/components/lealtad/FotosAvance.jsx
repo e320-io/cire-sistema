@@ -24,7 +24,7 @@ const reducir = (file) => new Promise((ok, mal) => {
 export default function FotosAvance({ token, T }) {
   const [d, setD] = useState(null); const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
   const [fecha, setFecha] = useState(""); const [zona, setZona] = useState("Piernas"); const [coment, setComent] = useState(""); const [ok, setOk] = useState(false);
-  const [vista, setVista] = useState(null); const [verFotos, setVerFotos] = useState(false); const [acepto, setAcepto] = useState(false); const [aceptoPub, setAceptoPub] = useState(false); const input = useRef(null);
+  const [vista, setVista] = useState(null); const [verFotos, setVerFotos] = useState(false); const [mas, setMas] = useState(false); const [acepto, setAcepto] = useState(false); const [aceptoPub, setAceptoPub] = useState(false); const input = useRef(null);
   const cargar = () => apiTarjetas("fotos_estado", { token }).then((r) => { setD(r); setFecha((f) => f && r.elegibles.some((x) => x.fecha === f) ? f : r.elegibles[0]?.fecha ?? ""); }).catch((e) => setErr(e.message));
   useEffect(() => { cargar(); }, [token]); // eslint-disable-line
 
@@ -46,18 +46,20 @@ export default function FotosAvance({ token, T }) {
 
   return (
     <div id="fotos" style={{ ...S.pildora, marginBottom: 12 }}>
-      <div style={{ fontWeight: 700, fontSize: 15, color: BLANCO, marginBottom: 6 }}>Mis fotos de avance 📸</div>
-      <div style={{ display: "flex", gap: 5, marginBottom: 8 }}>
-        {Array.from({ length: p.meta }, (_, i) => <div key={i} style={{ flex: 1, height: 8, borderRadius: 4, background: i < (p.disponibles > 0 ? p.meta : hecho) ? T.brillo : "rgba(255,255,255,.25)" }} />)}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 8 }}>
+        <div style={{ fontWeight: 700, fontSize: 15, color: BLANCO }}>📸 Fotos de avance</div>
+        <div style={{ fontSize: 13, fontWeight: 700, color: BLANCO }}>{p.disponibles > 0 ? `${p.meta} de ${p.meta}` : `${hecho} de ${p.meta}`}</div>
       </div>
-      <div style={{ fontSize: 13, color: SUAVE, marginBottom: 8 }}>
-        {p.disponibles > 0 ? <b style={{ color: T.brillo }}>🎁 ¡Lo lograste! Pide tu {d.premio.toLowerCase()} en recepción.</b>
-          : <>Llevas <b>{hecho} de {p.meta}</b>{p.perdonadas > 0 && <> (tus primeras {p.perdonadas} sesiones ya cuentan 🩷)</>}. Al llegar a {p.meta} te regalamos un {d.premio.toLowerCase()}.</>}
+      <div style={{ display: "flex", gap: 4, marginBottom: 8 }}>
+        {Array.from({ length: p.meta }, (_, i) => <div key={i} style={{ flex: 1, height: 6, borderRadius: 3, background: i < (p.disponibles > 0 ? p.meta : hecho) ? T.brillo : "rgba(255,255,255,.25)" }} />)}
+      </div>
+      <div style={{ fontSize: 12, color: SUAVE, marginBottom: 8 }}>
+        {p.disponibles > 0 ? <b style={{ color: T.brillo }}>🎁 ¡Lo lograste! Pide tu {d.premio.toLowerCase()} en recepción.</b> : <>{d.premio} al llegar a {p.meta}.</>}
         {p.pendientes > 0 && ` (${p.pendientes} en revisión)`}
       </div>
 
-      {d.elegibles.length > 0 && !vista && <button onClick={() => input.current?.click()} style={{ ...S.boton(true), width: "100%", boxSizing: "border-box" }}>📸 Subir mi foto de la sesión del {fechaCorta(d.elegibles[0].fecha)}</button>}
-      {d.elegibles.length === 0 && <div style={{ fontSize: 12, color: SUAVE }}>Después de tu siguiente sesión podrás subir tu foto aquí.</div>}
+      {d.elegibles.length > 0 && !vista && <button onClick={() => input.current?.click()} style={{ ...S.boton(true), width: "100%", boxSizing: "border-box", padding: "11px 14px", fontSize: 14 }}>📸 Subir foto de la sesión del {fechaCorta(d.elegibles[0].fecha)}</button>}
+      {d.elegibles.length === 0 && <div style={{ fontSize: 12, color: SUAVE }}>Se habilita después de tu siguiente sesión.</div>}
       <input ref={input} type="file" accept="image/*" capture="environment" onChange={elegir} style={{ display: "none" }} />
 
       {vista && <div style={{ marginTop: 10 }}>
@@ -80,13 +82,15 @@ export default function FotosAvance({ token, T }) {
         <div style={{ fontSize: 11, color: SUAVE, marginTop: 6 }}>Por privacidad, no pedimos fotos de zonas íntimas: elige una zona como piernas, brazos, axilas, espalda o rostro.</div>
       </div>}
 
-      {d.consentido && <label style={{ display: "flex", gap: 8, fontSize: 12, color: SUAVE, marginTop: 10, alignItems: "flex-start" }}>
+      {(d.consentido || d.fotos.length > 0 || p.perdonadas > 0) && <button onClick={() => setMas((v) => !v)} style={{ marginTop: 8, background: "none", border: "none", color: SUAVE, fontSize: 12, cursor: "pointer", padding: 0, textDecoration: "underline" }}>{mas ? "Menos ▴" : "Más detalles ▾"}</button>}
+      {mas && p.perdonadas > 0 && <div style={{ fontSize: 12, color: SUAVE, marginTop: 6 }}>Tus primeras {p.perdonadas} sesiones ya cuentan 🩷</div>}
+      {mas && d.consentido && <label style={{ display: "flex", gap: 8, fontSize: 12, color: SUAVE, marginTop: 10, alignItems: "flex-start" }}>
         <input type="checkbox" checked={d.publicitario} onChange={async (e) => { try { setD(await apiTarjetas("foto_permiso", { token, uso_publicitario: e.target.checked })); } catch (x) { setErr(x.message); } }} style={{ marginTop: 2 }} />
         <span>Permito que CIRE use mis fotos de forma totalmente anónima como caso de éxito (publicidad, redes y sitio web).</span></label>}
       {ok && <div style={{ marginTop: 8, fontWeight: 700, color: T.brillo }}>✅ ¡Gracias! Tu foto quedó guardada y ya cuenta para tu avance.</div>}
       {err && <div style={{ marginTop: 8, fontSize: 12, color: BLANCO }}>{err}</div>}
 
-      {d.fotos.length > 0 && <button onClick={() => setVerFotos((v) => !v)} style={{ marginTop: 12, background: "none", border: "none", color: BLANCO, fontWeight: 700, fontSize: 13, cursor: "pointer", padding: 0, textDecoration: "underline" }}>{verFotos ? "Ocultar mis fotos ▴" : `Ver mis fotos (${d.fotos.length}) ▾`}</button>}
+      {mas && d.fotos.length > 0 && <button onClick={() => setVerFotos((v) => !v)} style={{ marginTop: 12, background: "none", border: "none", color: BLANCO, fontWeight: 700, fontSize: 13, cursor: "pointer", padding: 0, textDecoration: "underline" }}>{verFotos ? "Ocultar mis fotos ▴" : `Ver mis fotos (${d.fotos.length}) ▾`}</button>}
       {verFotos && d.fotos.length > 0 && <div style={{ marginTop: 10, display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
         {d.fotos.map((f) => <div key={f.id} style={{ position: "relative" }}>
           {f.url ? <img src={f.url} alt="" style={{ width: "100%", aspectRatio: "3/4", objectFit: "cover", borderRadius: 10, display: "block", opacity: f.estado === "rechazada" ? .45 : 1 }} /> : <div style={{ aspectRatio: "3/4", background: "rgba(255,255,255,.1)", borderRadius: 10 }} />}

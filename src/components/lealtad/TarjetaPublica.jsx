@@ -32,7 +32,7 @@ const Sello = ({ tipo, n, T }) => (
     border: `2px ${tipo === "dud" ? "dashed" : tipo === "q" ? "dotted" : "solid"} ${tipo === "on" ? T.brillo : BORDE}` }}>{tipo === "on" ? "✓" : tipo === "q" ? "?" : tipo === "dud" ? "?" : n}</div>
 );
 
-function Paquete({ p, abierto, T }) {
+function Paquete({ p, abierto, T, agendarUrl }) {
   const n = p.sellos, tot = p.total, fin = tot && n >= tot;
   const sellos = [];
   if (tot) { const dud = p.porConfirmar && n < tot; for (let i = 1; i <= Math.min(tot, 16); i++) sellos.push(<Sello T={T} key={i} n={i} tipo={i <= n ? "on" : i === n + 1 && dud ? "dud" : "off"} />); }
@@ -51,7 +51,9 @@ function Paquete({ p, abierto, T }) {
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>{sellos}</div>
       {fin && <div style={{ marginTop: 10, fontSize: 13, fontWeight: 700, color: BLANCO }}>🎉 ¡Paquete completo!</div>}
       {!fin && p.proxima && <div style={barra("rgba(255,255,255,.18)", BLANCO)}>📅 Próxima: {p.proxima.n != null ? `sesión ${p.proxima.n} · ` : ""}{cap(fechaLarga(p.proxima.fecha))}</div>}
-      {!fin && !p.proxima && p.citaAbierta && <div style={barra("rgba(255,243,196,.92)", "#6b5200")}>📅 Cita abierta · pendiente de agendar</div>}
+      {!fin && !p.proxima && p.citaAbierta && (agendarUrl
+        ? <a href={agendarUrl} style={{ ...barra("rgba(255,243,196,.95)", "#6b5200"), display: "flex", justifyContent: "space-between", alignItems: "center", textDecoration: "none", boxShadow: "0 2px 10px rgba(0,0,0,.18)" }}><span>📅 Cita abierta · Agendar mi siguiente sesión</span><span style={{ fontSize: 18 }}>›</span></a>
+        : <div style={barra("rgba(255,243,196,.92)", "#6b5200")}>📅 Cita abierta · pendiente de agendar</div>)}
       <details style={{ marginTop: 10 }} open={abierto}>
         <summary style={{ cursor: "pointer", fontSize: 13, fontWeight: 600, color: BLANCO }}>Ver detalle por fecha</summary>
         <div style={{ fontSize: 13, color: BLANCO, marginTop: 8 }}>
@@ -68,22 +70,31 @@ function Paquete({ p, abierto, T }) {
 const vidrio = { background: "rgba(255,255,255,.12)", border: "1px solid rgba(255,255,255,.22)", borderRadius: 20, color: BLANCO, fontFamily: FONT };
 const pildora = { display: "inline-block", background: "rgba(255,255,255,.2)", color: BLANCO, borderRadius: 20, padding: "1px 8px", fontSize: 11, marginLeft: 6, fontWeight: 600 };
 
-// Estrellitas por recomendar: la clienta gana ⭐ cuando una amiga nueva compra su paquete y dice su nombre.
+// Estrellitas por recomendar: la clienta gana ⭐ cuando una amiga nueva compra su paquete y dice su nombre. Compacta: las estrellas son lo principal.
 function Estrellas({ e, T }) {
+  const [abierto, setAbierto] = useState(false);
   if (!e) return null;
   const meta = e.meta ?? Math.max(e.disponibles, 1);
   const listos = e.premios.filter((p) => p.alcanza);
+  const siguiente = e.premios.find((p) => p.costo === e.meta);
   return (
-    <div style={{ ...S.pildora, marginBottom: 12 }}>
-      <div style={{ fontWeight: 700, fontSize: 15, color: BLANCO, marginBottom: 6 }}>Recomienda y gana ⭐</div>
-      <div style={{ display: "flex", gap: 6, marginBottom: 8, flexWrap: "wrap" }}>
-        {Array.from({ length: meta }, (_, i) => <span key={i} style={{ fontSize: 22, opacity: i < e.disponibles ? 1 : 0.3 }}>⭐</span>)}
+    <div style={{ ...vidrio, padding: "14px 16px", marginBottom: 12, border: `1.5px solid ${listos.length ? T.brillo : "rgba(255,255,255,.22)"}` }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <div style={{ fontWeight: 700, fontSize: 15 }}>Recomienda y gana</div>
+        <div style={{ display: "flex", gap: 4 }}>
+          {Array.from({ length: meta }, (_, i) => <span key={i} style={{ fontSize: 26, lineHeight: 1, filter: i < e.disponibles ? "drop-shadow(0 0 6px rgba(255,214,102,.9))" : "grayscale(1)", opacity: i < e.disponibles ? 1 : 0.35 }}>⭐</span>)}
+        </div>
       </div>
-      {listos.length > 0
-        ? <div style={{ fontWeight: 700, color: T.brillo }}>🎁 ¡Ya puedes canjear {listos.map((p) => `${p.nombre.toLowerCase()} (${p.costo}⭐)`).join(" o ")}! Pídelo en recepción.</div>
-        : <div style={{ color: BLANCO_SUAVE, fontSize: 13 }}>{e.disponibles > 0 ? `Te faltan ${e.meta - e.disponibles} ⭐ para tu ${e.premios.find((p) => p.costo === e.meta)?.nombre.toLowerCase()}.` : "Cuando una amiga compre su paquete y diga tu nombre, ganas una ⭐."}</div>}
-      {e.pendientes > 0 && <div style={{ color: BLANCO_SUAVE, fontSize: 12, marginTop: 4 }}>{e.pendientes} amiga{e.pendientes > 1 ? "s" : ""} por confirmar su paquete.</div>}
-      <div style={{ color: BLANCO_SUAVE, fontSize: 12, marginTop: 6 }}>{e.premios.map((p) => `${p.costo}⭐ = ${p.nombre.toLowerCase()}`).join(" · ")}</div>
+      <div style={{ fontSize: 13, marginTop: 8, color: listos.length ? T.brillo : BLANCO_SUAVE, fontWeight: listos.length ? 700 : 400 }}>
+        {listos.length ? `🎁 ¡Ya puedes canjear tu ${listos[listos.length - 1].nombre.toLowerCase()}! Pídelo en recepción.`
+          : e.disponibles > 0 ? `Te faltan ${e.meta - e.disponibles} para tu ${siguiente?.nombre.toLowerCase()}.`
+          : "Invita a una amiga y gana tu facial de regalo."}
+      </div>
+      <button onClick={() => setAbierto((v) => !v)} style={{ marginTop: 6, background: "none", border: "none", color: BLANCO_SUAVE, fontSize: 12, cursor: "pointer", padding: 0, textDecoration: "underline" }}>{abierto ? "Menos ▴" : "¿Cómo funciona? ▾"}</button>
+      {abierto && <div style={{ fontSize: 12, color: BLANCO_SUAVE, marginTop: 6, lineHeight: 1.5 }}>
+        Cuando una amiga compre su paquete y diga tu nombre, ganas una ⭐.<br />{e.premios.map((p) => `${p.costo}⭐ = ${p.nombre.toLowerCase()}`).join(" · ")}
+        {e.pendientes > 0 && <><br />{e.pendientes} amiga{e.pendientes > 1 ? "s" : ""} por confirmar su paquete.</>}
+      </div>}
     </div>
   );
 }
@@ -178,10 +189,9 @@ export default function TarjetaPublica() {
         {d && <>
           <div style={{ color: "#fff", fontSize: 18, fontWeight: 700, margin: "0 4px 12px" }}>Hola, {d.nombre} 👋</div>
           {activos.length === 0 && <div style={S.pildora}>No tienes paquetes en curso. Cuando tengas uno, aquí verás tus sellos.</div>}
-          {activos.map((p, i) => <Paquete key={i} p={p} T={T} />)}
+          {activos.map((p, i) => <Paquete key={i} p={p} T={T} agendarUrl={d.agendar && d.slug ? `${DOMINIO_PUBLICO}/agendar/${d.slug}?t=${token}` : null} />)}
           {!preview && <FotosAvance token={token} T={T} />}
           {!preview && <Estrellas e={d.estrellas} T={T} />}
-          {d.agendar && d.slug && activos.some((p) => p.citaAbierta) && <a href={`${DOMINIO_PUBLICO}/agendar/${d.slug}?t=${token}`} style={{ ...S.boton(true), display: "block", textAlign: "center", textDecoration: "none", boxSizing: "border-box", marginBottom: 12 }}>📅 Agendar mi siguiente sesión</a>}
           {!esIOS && googleListo && activos.length > 0 && <div style={{ marginBottom: 14 }}>
             <button onClick={agregarGoogle} disabled={wg.busy} style={{ ...S.boton(true), width: "100%", boxSizing: "border-box", opacity: wg.busy ? 0.7 : 1 }}>{wg.busy ? "Preparando tu tarjeta…" : "➕ Agregar a Google Wallet"}</button>
             {wg.err && <div style={{ marginTop: 8, fontSize: 12, color: BLANCO_SUAVE, textAlign: "center" }}>{wg.err}</div>}
