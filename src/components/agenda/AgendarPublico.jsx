@@ -33,7 +33,7 @@ export default function AgendarPublico() {
   const [lista, setLista] = useState(null);
   const [compra] = useState(leerCompra);
   // Compra en la tienda: abre directo en "Agendar mi primera cita".
-  const [modo, setModo] = useState(() => (compra && slugUrl() ? "nueva" : "inicio")); // inicio | nueva | reagendar | asegurar | siguiente
+  const [modo, setModo] = useState(() => (compra && slugUrl() ? "nueva" : tokenUrl() && slugUrl() ? "siguiente" : "inicio")); // con ?t=<código de la tarjeta> (enlace del pase / tarjeta) entra directo a "siguiente sesión" // inicio | nueva | reagendar | asegurar | siguiente
   const [titulo2, setTitulo2] = useState("");
   const pendiente = slug ? leerPendiente(slug) : null; // anticipo sin comprobante (se guardó en este dispositivo)
   const [err, setErr] = useState("");
