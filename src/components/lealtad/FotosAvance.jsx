@@ -24,7 +24,7 @@ const reducir = (file) => new Promise((ok, mal) => {
 export default function FotosAvance({ token, T }) {
   const [d, setD] = useState(null); const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
   const [fecha, setFecha] = useState(""); const [zona, setZona] = useState("Piernas"); const [coment, setComent] = useState(""); const [ok, setOk] = useState(false);
-  const [vista, setVista] = useState(null); const [acepto, setAcepto] = useState(false); const [aceptoPub, setAceptoPub] = useState(false); const input = useRef(null);
+  const [vista, setVista] = useState(null); const [verFotos, setVerFotos] = useState(false); const [acepto, setAcepto] = useState(false); const [aceptoPub, setAceptoPub] = useState(false); const input = useRef(null);
   const cargar = () => apiTarjetas("fotos_estado", { token }).then((r) => { setD(r); setFecha((f) => f && r.elegibles.some((x) => x.fecha === f) ? f : r.elegibles[0]?.fecha ?? ""); }).catch((e) => setErr(e.message));
   useEffect(() => { cargar(); }, [token]); // eslint-disable-line
 
@@ -86,7 +86,8 @@ export default function FotosAvance({ token, T }) {
       {ok && <div style={{ marginTop: 8, fontWeight: 700, color: T.brillo }}>✅ ¡Gracias! Tu foto quedó guardada y ya cuenta para tu avance.</div>}
       {err && <div style={{ marginTop: 8, fontSize: 12, color: BLANCO }}>{err}</div>}
 
-      {d.fotos.length > 0 && <div style={{ marginTop: 12, display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
+      {d.fotos.length > 0 && <button onClick={() => setVerFotos((v) => !v)} style={{ marginTop: 12, background: "none", border: "none", color: BLANCO, fontWeight: 700, fontSize: 13, cursor: "pointer", padding: 0, textDecoration: "underline" }}>{verFotos ? "Ocultar mis fotos ▴" : `Ver mis fotos (${d.fotos.length}) ▾`}</button>}
+      {verFotos && d.fotos.length > 0 && <div style={{ marginTop: 10, display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
         {d.fotos.map((f) => <div key={f.id} style={{ position: "relative" }}>
           {f.url ? <img src={f.url} alt="" style={{ width: "100%", aspectRatio: "3/4", objectFit: "cover", borderRadius: 10, display: "block", opacity: f.estado === "rechazada" ? .45 : 1 }} /> : <div style={{ aspectRatio: "3/4", background: "rgba(255,255,255,.1)", borderRadius: 10 }} />}
           <div style={{ fontSize: 10, color: SUAVE, marginTop: 2 }}>{fechaCorta(f.fecha)} · {ESTADO[f.estado]}</div>
