@@ -5,6 +5,7 @@
 //   actualizar  (header x-sync-key) ?token=<t> | sin token = todos los pases ya registrados -> parchea en Google los que cambiaron.
 //
 // Secretos: GOOGLE_WALLET_ISSUER_ID, GOOGLE_WALLET_SA_JSON (llave de la cuenta de servicio con permiso de emisor), SYNC_KEY.
+import { estrellasDe } from "../_shared/estrellas.ts";
 import { armarObjeto, claseId, enlaceGuardar, firmarJwt, huella, ultimaSesion, urlEvaluacion } from "../_shared/wallet-pase.ts";
 const fechaLarga = (f: string) => { const d = new Date(f + "T12:00:00"); return `${d.toLocaleDateString("es-MX", { weekday: "long", day: "numeric", month: "long", timeZone: "America/Mexico_City" })}`; };
 
@@ -39,7 +40,7 @@ async function staff(b: Record<string, string>) {
 async function datosPase(c: any) {
   const ps = await rows(`tarj_paquetes?select=nombre,estado,sellos,total,total_supuesto,mant,regalo,proxima,ultima&clienta_id=eq.${c.id}&order=orden`);
   const suc = (await rows(`agenda_sucursales?select=slug&nombre=eq.${enc(c.sucursal)}`))[0];
-  return { ps, slug: suc?.slug ?? null };
+  return { ps, slug: suc?.slug ?? null, estrellas: await estrellasDe(rows, c.id).catch(() => null) };
 }
 async function gw(H: Record<string, string>, method: string, path: string, body?: unknown) {
   const r = await fetch(`${WALLET}/${path}`, { method, headers: { ...H, "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
@@ -56,8 +57,8 @@ async function asegurarClase(H: Record<string, string>, issuer: string, sucursal
 // Crea el objeto en Google (o lo parcha si ya existe) y lo registra para las actualizaciones diarias
 // deno-lint-ignore no-explicit-any
 async function sincronizar(H: Record<string, string>, issuer: string, c: any, previa?: { huella: string } | null) {
-  const { ps, slug } = await datosPase(c);
-  const obj = armarObjeto({ issuer, clienta: { nombre: c.nombre, sucursal: c.sucursal, token: c.token }, paquetes: ps, slug, agendar: true });
+  const { ps, slug, estrellas } = await datosPase(c);
+  const obj = armarObjeto({ issuer, clienta: { nombre: c.nombre, sucursal: c.sucursal, token: c.token }, paquetes: ps, slug, agendar: true, estrellas });
   const h = await huella(obj);
   if (previa && previa.huella === h) return { id: obj.id, cambio: false };
   await asegurarClase(H, issuer, c.sucursal);
@@ -89,14 +90,16 @@ async function accion(b: Record<string, any>, req: Request) {
     if (!c) falla("Tarjeta no encontrada.");
     const reg = (await rows(`tarj_wallet_google?select=objeto_id&clienta_id=eq.${c.id}`))[0];
     if (!reg) return { ok: true, enviado: false, motivo: "sin pase" };
-    const tipo = b.tipo === "siguiente" ? "siguiente" : "evaluacion";
+    const tipo = b.tipo === "siguiente" ? "siguiente" : b.tipo === "estrella" ? "estrella" : "evaluacion";
     const { ps, slug } = await datosPase(c);
     const ult = ultimaSesion(ps) ?? "sin-fecha";
-    const referencia = tipo === "siguiente" ? `${ult}|${String(b.fecha ?? "")} ${String(b.hora ?? "")}` : ult;
+    const referencia = tipo === "estrella" ? String(b.ref ?? "").slice(0, 80) || "x" : tipo === "siguiente" ? `${ult}|${String(b.fecha ?? "")} ${String(b.hora ?? "")}` : ult;
     const ya = await sb("tarj_wallet_mensajes?on_conflict=clienta_id,tipo,referencia", { method: "POST", headers: { Prefer: "resolution=ignore-duplicates,return=representation" }, body: JSON.stringify({ clienta_id: c.id, tipo, referencia }) });
     const nuevo = await ya.json(); if (!Array.isArray(nuevo) || !nuevo.length) return { ok: true, enviado: false, motivo: "ya enviado" };
     const nombre = String(c.nombre).split(/\s+/)[0];
-    const mensaje = tipo === "siguiente"
+    const mensaje = tipo === "estrella"
+      ? { header: "¡Ganaste una ⭐!", body: `${nombre}, tu amiga ya es parte de CIRE. Gracias por recomendarnos 🩷 Mira tus estrellas en tu tarjeta.` }
+      : tipo === "siguiente"
       ? { header: "Tu siguiente sesión ya está agendada 📅", body: `${nombre}, te esperamos el ${fechaLarga(String(b.fecha))} a las ${String(b.hora)}.` }
       : { header: "¿Cómo te fue hoy? 💙", body: `${nombre}, cuéntanos cómo estuvo tu sesión. Entra a tu tarjeta y toca "Califica tu sesión"${slug ? `: ${urlEvaluacion(slug, c.token)}` : "."}` };
     const { sa } = credenciales(); const H = { Authorization: `Bearer ${await accessToken(sa)}` };
@@ -126,7 +129,7 @@ Deno.serve(async (req) => {
   try {
     const b = req.method === "POST" ? await req.json().catch(() => ({})) : {};
     const url = new URL(req.url);
-    for (const k of ["token", "accion", "tipo", "fecha", "hora"]) if (!b[k] && url.searchParams.get(k)) b[k] = url.searchParams.get(k);
+    for (const k of ["token", "accion", "tipo", "fecha", "hora", "ref"]) if (!b[k] && url.searchParams.get(k)) b[k] = url.searchParams.get(k);
     if (!b.accion && req.headers.get("x-sync-key")) b.accion = "actualizar";
     const r = await accion(b, req);
     return r instanceof Response ? r : json(r);

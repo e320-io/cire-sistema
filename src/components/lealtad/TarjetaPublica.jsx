@@ -66,6 +66,27 @@ function Paquete({ p, abierto, T }) {
 }
 const vidrio = { background: "rgba(255,255,255,.12)", border: "1px solid rgba(255,255,255,.22)", borderRadius: 20, color: BLANCO, fontFamily: FONT };
 const pildora = { display: "inline-block", background: "rgba(255,255,255,.2)", color: BLANCO, borderRadius: 20, padding: "1px 8px", fontSize: 11, marginLeft: 6, fontWeight: 600 };
+
+// Estrellitas por recomendar: la clienta gana ⭐ cuando una amiga nueva compra su paquete y dice su nombre.
+function Estrellas({ e, T }) {
+  if (!e) return null;
+  const meta = e.meta ?? Math.max(e.disponibles, 1);
+  const listos = e.premios.filter((p) => p.alcanza);
+  return (
+    <div style={{ ...S.pildora, marginBottom: 12 }}>
+      <div style={{ fontWeight: 700, fontSize: 15, color: BLANCO, marginBottom: 6 }}>Recomienda y gana ⭐</div>
+      <div style={{ display: "flex", gap: 6, marginBottom: 8, flexWrap: "wrap" }}>
+        {Array.from({ length: meta }, (_, i) => <span key={i} style={{ fontSize: 22, opacity: i < e.disponibles ? 1 : 0.3 }}>⭐</span>)}
+      </div>
+      {listos.length > 0
+        ? <div style={{ fontWeight: 700, color: T.brillo }}>🎁 ¡Ya puedes canjear {listos.map((p) => `${p.nombre.toLowerCase()} (${p.costo}⭐)`).join(" o ")}! Pídelo en recepción.</div>
+        : <div style={{ color: BLANCO_SUAVE, fontSize: 13 }}>{e.disponibles > 0 ? `Te faltan ${e.meta - e.disponibles} ⭐ para tu ${e.premios.find((p) => p.costo === e.meta)?.nombre.toLowerCase()}.` : "Cuando una amiga compre su paquete y diga tu nombre, ganas una ⭐."}</div>}
+      {e.pendientes > 0 && <div style={{ color: BLANCO_SUAVE, fontSize: 12, marginTop: 4 }}>{e.pendientes} amiga{e.pendientes > 1 ? "s" : ""} por confirmar su paquete.</div>}
+      <div style={{ color: BLANCO_SUAVE, fontSize: 12, marginTop: 6 }}>{e.premios.map((p) => `${p.costo}⭐ = ${p.nombre.toLowerCase()}`).join(" · ")}</div>
+    </div>
+  );
+}
+
 const barra = (bg, col) => ({ marginTop: 10, background: bg, color: col, borderRadius: 12, padding: "8px 12px", fontSize: 13, fontWeight: 600 });
 
 function Feedback({ token, d, origen }) {
@@ -157,6 +178,7 @@ export default function TarjetaPublica() {
           <div style={{ color: "#fff", fontSize: 18, fontWeight: 700, margin: "0 4px 12px" }}>Hola, {d.nombre} 👋</div>
           {activos.length === 0 && <div style={S.pildora}>No tienes paquetes en curso. Cuando tengas uno, aquí verás tus sellos.</div>}
           {activos.map((p, i) => <Paquete key={i} p={p} T={T} />)}
+          {!preview && <Estrellas e={d.estrellas} T={T} />}
           {d.agendar && d.slug && activos.some((p) => p.citaAbierta) && <a href={`${DOMINIO_PUBLICO}/agendar/${d.slug}?t=${token}`} style={{ ...S.boton(true), display: "block", textAlign: "center", textDecoration: "none", boxSizing: "border-box", marginBottom: 12 }}>📅 Agendar mi siguiente sesión</a>}
           {!esIOS && googleListo && activos.length > 0 && <div style={{ marginBottom: 14 }}>
             <button onClick={agregarGoogle} disabled={wg.busy} style={{ ...S.boton(true), width: "100%", boxSizing: "border-box", opacity: wg.busy ? 0.7 : 1 }}>{wg.busy ? "Preparando tu tarjeta…" : "➕ Agregar a Google Wallet"}</button>
