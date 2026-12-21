@@ -286,7 +286,7 @@ async function fotosPropias(c: any) {
 // deno-lint-ignore no-explicit-any
 async function estadoFotos(c: any) {
   const ps = (await rows(`tarj_paquetes?select=nombre,estado,sesiones,ultima&clienta_id=eq.${c.id}&order=orden`)).filter(visible);
-  const fs = await rows(`tarj_fotos?select=sesion_fecha,estado&tarj_id=eq.${c.id}`);
+  const fs = await rows(`tarj_fotos?select=sesion_fecha,estado,sesion_n&tarj_id=eq.${c.id}`);
   const canj = await rows(`tarj_premios?select=id&tarj_id=eq.${c.id}&origen=eq.fotos`);
   const consent = (await rows(`tarj_fotos_consentimiento?select=aceptado_en,uso_publicitario&tarj_id=eq.${c.id}`))[0] ?? null;
   return { consentido: !!consent, publicitario: !!consent?.uso_publicitario, progreso: calcularFotos(fs, canj.length), elegibles: sesionesElegibles(ps, fs, hoyMx()), zonas: ZONAS_FOTO, premio: PREMIO_FOTOS, meta: META_FOTOS, fotos: await fotosPropias(c) };

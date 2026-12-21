@@ -41,7 +41,7 @@ export default function FotosAvance({ token, T }) {
   const borrar = async (id) => { if (!confirm("¿Borrar esta foto?")) return; try { setD(await apiTarjetas("foto_borrar", { token, id })); } catch (x) { setErr(x.message); } };
 
   if (!d) return err ? <div style={S.pildora}>{err}</div> : null;
-  const p = d.progreso, hecho = p.sesiones % p.meta;
+  const p = d.progreso, hecho = p.total % p.meta;
   const puede = d.consentido || acepto;
 
   return (
@@ -52,7 +52,7 @@ export default function FotosAvance({ token, T }) {
       </div>
       <div style={{ fontSize: 13, color: SUAVE, marginBottom: 8 }}>
         {p.disponibles > 0 ? <b style={{ color: T.brillo }}>🎁 ¡Lo lograste! Pide tu {d.premio.toLowerCase()} en recepción.</b>
-          : <>Llevas <b>{hecho} de {p.meta}</b>. Con {p.meta} sesiones con foto te regalamos un {d.premio.toLowerCase()}.</>}
+          : <>Llevas <b>{hecho} de {p.meta}</b>{p.perdonadas > 0 && <> (tus primeras {p.perdonadas} sesiones ya cuentan 🩷)</>}. Al llegar a {p.meta} te regalamos un {d.premio.toLowerCase()}.</>}
         {p.pendientes > 0 && ` (${p.pendientes} en revisión)`}
       </div>
 
