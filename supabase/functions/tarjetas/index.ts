@@ -288,8 +288,8 @@ async function estadoFotos(c: any) {
   const ps = (await rows(`tarj_paquetes?select=nombre,estado,sesiones,ultima&clienta_id=eq.${c.id}&order=orden`)).filter(visible);
   const fs = await rows(`tarj_fotos?select=sesion_fecha,estado&tarj_id=eq.${c.id}`);
   const canj = await rows(`tarj_premios?select=id&tarj_id=eq.${c.id}&origen=eq.fotos`);
-  const consent = (await rows(`tarj_fotos_consentimiento?select=aceptado_en&tarj_id=eq.${c.id}`))[0] ?? null;
-  return { consentido: !!consent, progreso: calcularFotos(fs, canj.length), elegibles: sesionesElegibles(ps, fs, hoyMx()), zonas: ZONAS_FOTO, premio: PREMIO_FOTOS, meta: META_FOTOS, fotos: await fotosPropias(c) };
+  const consent = (await rows(`tarj_fotos_consentimiento?select=aceptado_en,uso_publicitario&tarj_id=eq.${c.id}`))[0] ?? null;
+  return { consentido: !!consent, publicitario: !!consent?.uso_publicitario, progreso: calcularFotos(fs, canj.length), elegibles: sesionesElegibles(ps, fs, hoyMx()), zonas: ZONAS_FOTO, premio: PREMIO_FOTOS, meta: META_FOTOS, fotos: await fotosPropias(c) };
 }
 async function clientaPublicada(t: unknown) {
   if (!/^[0-9a-f-]{36}$/i.test(String(t ?? ""))) falla("Tarjeta no encontrada.");
@@ -443,7 +443,11 @@ async function accion(b: Record<string, any>) {
     case "fotos_estado": return await estadoFotos(await clientaPublicada(b.token));
     case "foto_subir": {
       const c = await clientaPublicada(b.token);
-      if (b.consentimiento === true) await sb("tarj_fotos_consentimiento?on_conflict=tarj_id", { method: "POST", headers: { Prefer: "resolution=ignore-duplicates,return=minimal" }, body: JSON.stringify({ tarj_id: c.id }) });
+      // Consentimiento 1 (obligatorio, seguimiento interno) y 2 (opcional, uso anónimo en publicidad/redes/sitio). Solo se registran la primera vez.
+      if (b.consentimiento === true && !(await rows(`tarj_fotos_consentimiento?select=tarj_id&tarj_id=eq.${c.id}`)).length) {
+        const pub = b.uso_publicitario === true;
+        await sb("tarj_fotos_consentimiento?on_conflict=tarj_id", { method: "POST", headers: { Prefer: "resolution=ignore-duplicates,return=minimal" }, body: JSON.stringify({ tarj_id: c.id, version: "v2-interno+publicitario-anonimo", uso_publicitario: pub, publicitario_en: pub ? new Date().toISOString() : null }) });
+      }
       if (!(await rows(`tarj_fotos_consentimiento?select=tarj_id&tarj_id=eq.${c.id}`)).length) falla("Para subir fotos necesitamos tu autorización.");
       const fecha = String(b.sesion_fecha ?? ""); if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) falla("Elige la sesión de tu foto.");
       const ps = (await rows(`tarj_paquetes?select=nombre,estado,sesiones,ultima&clienta_id=eq.${c.id}&order=orden`)).filter(visible);
@@ -463,6 +467,15 @@ async function accion(b: Record<string, any>) {
       if (!r.ok) { await fetch(`${ST()}/object/avances/${path}`, { method: "DELETE", headers: stH() }); throw new Error("tarj_fotos: " + (await r.text()).slice(0, 200)); }
       return await estadoFotos(c);
     }
+    case "foto_permiso": {
+      // La clienta cambia cuando quiera su permiso de uso anónimo en publicidad / redes / sitio web
+      const c = await clientaPublicada(b.token);
+      if (!(await rows(`tarj_fotos_consentimiento?select=tarj_id&tarj_id=eq.${c.id}`)).length) falla("Primero sube una foto para dar tu autorización.");
+      const dar = b.uso_publicitario === true;
+      const r = await sb(`tarj_fotos_consentimiento?tarj_id=eq.${c.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify(dar ? { uso_publicitario: true, publicitario_en: new Date().toISOString(), publicitario_revocado_en: null } : { uso_publicitario: false, publicitario_revocado_en: new Date().toISOString() }) });
+      if (!r.ok) throw new Error("consentimiento: " + (await r.text()).slice(0, 200));
+      return await estadoFotos(c);
+    }
     case "foto_borrar": {
       const c = await clientaPublicada(b.token);
       const f = (await rows(`tarj_fotos?select=id,path&id=eq.${enc(String(b.id ?? ""))}&tarj_id=eq.${c.id}`))[0]; if (!f) falla("Foto no encontrada.");
@@ -477,7 +490,8 @@ async function accion(b: Record<string, any>) {
       const fs = await rows(`tarj_fotos?select=id,sesion_fecha,sesion_n,paquete,zona,path,comentario,estado,revisado_por&tarj_id=eq.${c.id}&order=sesion_fecha.desc,creado_en.desc&limit=60`);
       const urls = await urlsFirmadas(fs.map((f) => f.path));
       const prog = await fotosDe(rows, c.id);
-      return { clienta: c.nombre, progreso: prog, premio: PREMIO_FOTOS, fotos: fs.map((f) => ({ id: f.id, fecha: f.sesion_fecha, n: f.sesion_n, paquete: f.paquete, zona: f.zona, comentario: f.comentario, estado: f.estado, revisado_por: f.revisado_por, url: urls[f.path] ?? null })) };
+      const perm = (await rows(`tarj_fotos_consentimiento?select=uso_publicitario,publicitario_en&tarj_id=eq.${c.id}`))[0] ?? null;
+      return { clienta: c.nombre, publicitario: !!perm?.uso_publicitario, publicitario_en: perm?.publicitario_en ?? null, progreso: prog, premio: PREMIO_FOTOS, fotos: fs.map((f) => ({ id: f.id, fecha: f.sesion_fecha, n: f.sesion_n, paquete: f.paquete, zona: f.zona, comentario: f.comentario, estado: f.estado, revisado_por: f.revisado_por, url: urls[f.path] ?? null })) };
     }
     case "foto_revisar": {
       await staff(b);

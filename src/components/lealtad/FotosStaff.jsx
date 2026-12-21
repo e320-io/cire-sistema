@@ -22,6 +22,9 @@ export default function FotosStaff({ sucursal, token }) {
     <Caja>
       <div style={{ fontSize: 11, letterSpacing: 2, opacity: .6, marginBottom: 6 }}>FOTOS DE AVANCE 📸</div>
       <div style={{ marginBottom: 8 }}>Sesiones con foto válida: <b>{p.sesiones % p.meta + (p.disponibles > 0 ? p.meta : 0)} de {p.meta}</b>{p.pendientes ? <span style={{ opacity: .7 }}> · {p.pendientes} por revisar</span> : null}</div>
+      <div style={{ fontSize: 12, marginBottom: 8, padding: "6px 10px", borderRadius: 8, background: d.publicitario ? "rgba(16,185,129,.15)" : "rgba(128,128,128,.15)" }}>
+        {d.publicitario ? "📣 Autorizó el uso ANÓNIMO de sus fotos en publicidad, redes y sitio web. Nunca con nombre; si es rostro, recortar o tapar." : "🔒 NO autorizó usar sus fotos en publicidad: solo seguimiento interno."}
+      </div>
       {err && <div style={{ color: "#ff6b6b", marginBottom: 8 }}>{err}</div>}
       {p.disponibles > 0 && <button className="btn-ghost" disabled={busy} onClick={canjear} style={{ marginBottom: 10, fontWeight: 700 }}>🎁 Canjear {d.premio.toLowerCase()}</button>}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>

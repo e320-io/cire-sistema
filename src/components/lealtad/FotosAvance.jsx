@@ -24,7 +24,7 @@ const reducir = (file) => new Promise((ok, mal) => {
 export default function FotosAvance({ token, T }) {
   const [d, setD] = useState(null); const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
   const [fecha, setFecha] = useState(""); const [zona, setZona] = useState("Piernas"); const [coment, setComent] = useState(""); const [ok, setOk] = useState(false);
-  const [vista, setVista] = useState(null); const [acepto, setAcepto] = useState(false); const input = useRef(null);
+  const [vista, setVista] = useState(null); const [acepto, setAcepto] = useState(false); const [aceptoPub, setAceptoPub] = useState(false); const input = useRef(null);
   const cargar = () => apiTarjetas("fotos_estado", { token }).then((r) => { setD(r); setFecha((f) => f && r.elegibles.some((x) => x.fecha === f) ? f : r.elegibles[0]?.fecha ?? ""); }).catch((e) => setErr(e.message));
   useEffect(() => { cargar(); }, [token]); // eslint-disable-line
 
@@ -34,7 +34,7 @@ export default function FotosAvance({ token, T }) {
   };
   const subir = async () => {
     setBusy(true); setErr(""); setOk(false);
-    try { const r = await apiTarjetas("foto_subir", { token, sesion_fecha: fecha, zona, comentario: coment, imagen: vista, consentimiento: acepto || d.consentido }); setD(r); setVista(null); setComent(""); setOk(true); setFecha(r.elegibles[0]?.fecha ?? ""); }
+    try { const r = await apiTarjetas("foto_subir", { token, sesion_fecha: fecha, zona, comentario: coment, imagen: vista, ...(d.consentido ? {} : { consentimiento: acepto, uso_publicitario: aceptoPub }) }); setD(r); setVista(null); setComent(""); setOk(true); setFecha(r.elegibles[0]?.fecha ?? ""); }
     catch (x) { setErr(x.message); }
     setBusy(false);
   };
@@ -65,9 +65,14 @@ export default function FotosAvance({ token, T }) {
         {d.elegibles.length > 1 && <select value={fecha} onChange={(e) => setFecha(e.target.value)} style={{ ...S.input, marginBottom: 8 }}>{d.elegibles.map((x) => <option key={x.fecha} value={x.fecha}>Sesión del {fechaCorta(x.fecha)}{x.n ? ` (#${x.n})` : ""} · {x.paquete}</option>)}</select>}
         <select value={zona} onChange={(e) => setZona(e.target.value)} style={{ ...S.input, marginBottom: 8 }}>{d.zonas.map((z) => <option key={z}>{z}</option>)}</select>
         <textarea value={coment} onChange={(e) => setComent(e.target.value)} maxLength={500} rows={2} placeholder="¿Cómo la ves? Cuéntanos tu avance (opcional)" style={{ ...S.input, marginBottom: 8, resize: "vertical" }} />
-        {!d.consentido && <label style={{ display: "flex", gap: 8, fontSize: 12, color: SUAVE, marginBottom: 8, alignItems: "flex-start" }}>
-          <input type="checkbox" checked={acepto} onChange={(e) => setAcepto(e.target.checked)} style={{ marginTop: 2 }} />
-          <span>Autorizo a CIRE a guardar mis fotos y comentarios para dar seguimiento a mi avance. Solo las ve el equipo de CIRE, no se publican ni se usan en redes o anuncios, y puedo borrarlas cuando quiera desde aquí.</span></label>}
+        {!d.consentido && <div style={{ marginBottom: 8 }}>
+          <label style={{ display: "flex", gap: 8, fontSize: 12, color: SUAVE, marginBottom: 8, alignItems: "flex-start" }}>
+            <input type="checkbox" checked={acepto} onChange={(e) => setAcepto(e.target.checked)} style={{ marginTop: 2 }} />
+            <span><b style={{ color: BLANCO }}>Seguimiento de mi avance (necesario).</b> Autorizo a CIRE a guardar mis fotos y comentarios para dar seguimiento a mi tratamiento. Solo las ve el equipo de CIRE y puedo borrarlas cuando quiera desde aquí.</span></label>
+          <label style={{ display: "flex", gap: 8, fontSize: 12, color: SUAVE, alignItems: "flex-start" }}>
+            <input type="checkbox" checked={aceptoPub} onChange={(e) => setAceptoPub(e.target.checked)} style={{ marginTop: 2 }} />
+            <span><b style={{ color: BLANCO }}>Casos de éxito (opcional).</b> Autorizo a CIRE a usar mis fotos de forma <b>totalmente anónima</b> (sin mi nombre ni datos personales) como caso de éxito en publicidad, redes sociales y el sitio web. Puedo retirar este permiso cuando quiera.</span></label>
+        </div>}
         <div style={{ display: "flex", gap: 8 }}>
           <button onClick={() => setVista(null)} style={{ ...S.boton(false), flex: 1 }}>Cancelar</button>
           <button onClick={subir} disabled={busy || !puede || !fecha} style={{ ...S.boton(true), flex: 2, opacity: busy || !puede ? .6 : 1 }}>{busy ? "Subiendo…" : "Guardar foto"}</button>
@@ -75,6 +80,9 @@ export default function FotosAvance({ token, T }) {
         <div style={{ fontSize: 11, color: SUAVE, marginTop: 6 }}>Por privacidad, no pedimos fotos de zonas íntimas: elige una zona como piernas, brazos, axilas, espalda o rostro.</div>
       </div>}
 
+      {d.consentido && <label style={{ display: "flex", gap: 8, fontSize: 12, color: SUAVE, marginTop: 10, alignItems: "flex-start" }}>
+        <input type="checkbox" checked={d.publicitario} onChange={async (e) => { try { setD(await apiTarjetas("foto_permiso", { token, uso_publicitario: e.target.checked })); } catch (x) { setErr(x.message); } }} style={{ marginTop: 2 }} />
+        <span>Permito que CIRE use mis fotos de forma totalmente anónima como caso de éxito (publicidad, redes y sitio web).</span></label>}
       {ok && <div style={{ marginTop: 8, fontWeight: 700, color: T.brillo }}>✅ ¡Gracias! Tu foto quedó guardada y la revisamos pronto.</div>}
       {err && <div style={{ marginTop: 8, fontSize: 12, color: BLANCO }}>{err}</div>}
 
