@@ -202,3 +202,14 @@ test("Fotos: sin zonas íntimas y textos del pase", () => {
   const a = armarPassJson({ cfg, clienta, paquetes, slug: "coapa", fotos: { progreso: calcularFotos([], 0), pendiente: true }, authToken: "x".repeat(32), ahoraMs: AHORA }) as any;
   assert.ok(a.storeCard.backFields.find((x: any) => x.key === "fotos")?.changeMessage);
 });
+
+test("Fotos: si la primera foto es de la sesión 3, las anteriores se perdonan (3 de 8)", () => {
+  const p = calcularFotos([{ sesion_fecha: "2026-12-19", estado: "valida", sesion_n: 3 }], 0);
+  assert.equal(p.perdonadas, 2); assert.equal(p.sesiones, 1); assert.equal(p.total, 3); assert.equal(p.faltan, 5);
+  const p8 = calcularFotos([3, 4, 5, 6, 7, 8].map((n) => ({ sesion_fecha: `2026-12-${String(10 + n).padStart(2, "0")}`, estado: "valida", sesion_n: n })), 0);
+  assert.equal(p8.total, 8); assert.equal(p8.disponibles, 1);
+  assert.equal(calcularFotos([{ sesion_fecha: "2026-12-19", estado: "valida", sesion_n: 1 }], 0).perdonadas, 0);
+  assert.equal(calcularFotos([{ sesion_fecha: "2026-12-19", estado: "valida", sesion_n: null }], 0).perdonadas, 0, "sin número de sesión no se perdona nada");
+  assert.equal(calcularFotos([{ sesion_fecha: "2026-12-19", estado: "rechazada", sesion_n: 3 }], 0).total, 0);
+  assert.match(fotosTxt(p).body, /primeras 2 sesiones/); assert.match(fotosTxt(p).header, /3\/8/);
+});

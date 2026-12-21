@@ -6,7 +6,7 @@ import { S } from "../agenda/ui.jsx";
 // La foto se reduce en el teléfono (1280 px, JPEG) antes de subirse. Se guarda en un espacio privado: solo la ve la clienta y el equipo de CIRE.
 const BLANCO = "#fff", SUAVE = "rgba(255,255,255,.82)";
 const fechaCorta = (f) => new Date(f + "T12:00:00").toLocaleDateString("es-MX", { day: "numeric", month: "short" });
-const ESTADO = { pendiente: "⏳ En revisión", valida: "✅ Válida", rechazada: "✖ No válida: sube otra" };
+const ESTADO = { pendiente: "⏳ En revisión", valida: "✅ Guardada", rechazada: "✖ No cuenta: sube otra" };
 
 // Reduce la imagen a un JPEG de máximo 1280 px por lado (y la endereza según el EXIF, que el navegador ya aplica al dibujarla)
 const reducir = (file) => new Promise((ok, mal) => {
@@ -41,7 +41,7 @@ export default function FotosAvance({ token, T }) {
   const borrar = async (id) => { if (!confirm("¿Borrar esta foto?")) return; try { setD(await apiTarjetas("foto_borrar", { token, id })); } catch (x) { setErr(x.message); } };
 
   if (!d) return err ? <div style={S.pildora}>{err}</div> : null;
-  const p = d.progreso, hecho = p.sesiones % p.meta;
+  const p = d.progreso, hecho = p.total % p.meta;
   const puede = d.consentido || acepto;
 
   return (
@@ -52,7 +52,7 @@ export default function FotosAvance({ token, T }) {
       </div>
       <div style={{ fontSize: 13, color: SUAVE, marginBottom: 8 }}>
         {p.disponibles > 0 ? <b style={{ color: T.brillo }}>🎁 ¡Lo lograste! Pide tu {d.premio.toLowerCase()} en recepción.</b>
-          : <>Llevas <b>{hecho} de {p.meta}</b>. Con {p.meta} sesiones con foto te regalamos un {d.premio.toLowerCase()}.</>}
+          : <>Llevas <b>{hecho} de {p.meta}</b>{p.perdonadas > 0 && <> (tus primeras {p.perdonadas} sesiones ya cuentan 🩷)</>}. Al llegar a {p.meta} te regalamos un {d.premio.toLowerCase()}.</>}
         {p.pendientes > 0 && ` (${p.pendientes} en revisión)`}
       </div>
 
@@ -83,7 +83,7 @@ export default function FotosAvance({ token, T }) {
       {d.consentido && <label style={{ display: "flex", gap: 8, fontSize: 12, color: SUAVE, marginTop: 10, alignItems: "flex-start" }}>
         <input type="checkbox" checked={d.publicitario} onChange={async (e) => { try { setD(await apiTarjetas("foto_permiso", { token, uso_publicitario: e.target.checked })); } catch (x) { setErr(x.message); } }} style={{ marginTop: 2 }} />
         <span>Permito que CIRE use mis fotos de forma totalmente anónima como caso de éxito (publicidad, redes y sitio web).</span></label>}
-      {ok && <div style={{ marginTop: 8, fontWeight: 700, color: T.brillo }}>✅ ¡Gracias! Tu foto quedó guardada y la revisamos pronto.</div>}
+      {ok && <div style={{ marginTop: 8, fontWeight: 700, color: T.brillo }}>✅ ¡Gracias! Tu foto quedó guardada y ya cuenta para tu avance.</div>}
       {err && <div style={{ marginTop: 8, fontSize: 12, color: BLANCO }}>{err}</div>}
 
       {d.fotos.length > 0 && <div style={{ marginTop: 12, display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
