@@ -133,3 +133,36 @@ test("Recordatorio: plantillas coherentes con lo que pide Meta", () => {
   assert.deepEqual(PLANTILLA_RECORDATORIO.botones, ["Confirmo", "Quiero reagendar"]);
   assert.ok(PLANTILLA_RECORDATORIO.botones!.every((b) => b.length <= 25));
 });
+
+// ---- Estrellitas por referidas ----
+import { calcularEstrellas, estrellasBarra, estrellasTxt, PREMIOS } from "../supabase/functions/_shared/estrellas.ts";
+test("Estrellas: ganadas, canjes y siguiente meta", () => {
+  assert.deepEqual(PREMIOS.map((p) => [p.tipo, p.costo]), [["facial", 3], ["moldeo", 5]]);
+  const e0 = calcularEstrellas(0, []); assert.equal(e0.disponibles, 0); assert.equal(e0.meta, 3); assert.ok(e0.premios.every((p) => !p.alcanza));
+  const e2 = calcularEstrellas(2, [], 1); assert.equal(e2.meta, 3); assert.equal(e2.pendientes, 1);
+  const e3 = calcularEstrellas(3, []); assert.deepEqual(e3.premios.map((p) => p.alcanza), [true, false]); assert.equal(e3.meta, 5);
+  const e5 = calcularEstrellas(5, []); assert.deepEqual(e5.premios.map((p) => p.alcanza), [true, true]); assert.equal(e5.meta, null);
+  const canje = calcularEstrellas(5, [{ tipo: "facial", estrellas: 3, creado_en: "2026-12-20T10:00:00Z" }]);
+  assert.equal(canje.disponibles, 2); assert.equal(canje.usadas, 3); assert.equal(canje.canjeados[0].fecha, "2026-12-20");
+  assert.equal(calcularEstrellas(1, [{ tipo: "facial", estrellas: 3, creado_en: "2026-01-01T00:00:00Z" }]).disponibles, 0); // nunca negativo
+});
+test("Estrellas: barra y textos del pase", () => {
+  assert.equal(estrellasBarra(2, 3), "⭐⭐☆");
+  assert.match(estrellasTxt(null).header, /Recomienda y gana/);
+  const t = estrellasTxt(calcularEstrellas(3, [])); assert.match(t.header, /3⭐/); assert.match(t.body, /canjear/i); assert.match(t.body, /Facial de regalo \(3⭐\)/);
+  const f = estrellasTxt(calcularEstrellas(1, [], 2)); assert.match(f.body, /Te faltan 2/); assert.match(f.body, /2 amigas por confirmar/);
+});
+test("Estrellas en los pases de Google y Apple", () => {
+  const e = calcularEstrellas(3, []);
+  const g = armarObjeto({ issuer: "1", clienta, paquetes, slug: "coapa", estrellas: e, ahoraMs: AHORA }) as any;
+  assert.match(g.textModulesData.find((m: any) => m.id === "estrellas").header, /3⭐/);
+  const sinE = armarObjeto({ issuer: "1", clienta, paquetes, slug: "coapa", ahoraMs: AHORA }) as any;
+  assert.match(sinE.textModulesData.find((m: any) => m.id === "estrellas").header, /Recomienda y gana/);
+  const a = armarPassJson({ cfg, clienta, paquetes, slug: "coapa", estrellas: e, authToken: "x".repeat(32), ahoraMs: AHORA }) as any;
+  const f = a.storeCard.backFields.find((x: any) => x.key === "estrellas");
+  assert.ok(f && f.label.includes("3⭐") && f.changeMessage);
+});
+test("Estrellas: el ticket de un paquete se reconoce y el anticipo no", () => {
+  const re = /\(\d+\s*ses\)/i;
+  assert.ok(re.test("Bikini Brazilian Mujer (8 ses)") && re.test("Mant. Axilas (4 ses)") && !re.test("Rostro completo"));
+});

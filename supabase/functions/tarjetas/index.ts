@@ -10,6 +10,7 @@
 //   hoy      { usuario, hash, sucursal }                 -> citas de HOY del calendario de la sucursal, ligadas a su tarjeta
 
 import { telDe, nombreDe } from "../_shared/calendario-clasificador.ts";
+import { estrellasDe, MIN_TICKET_PAQUETE, PREMIOS } from "../_shared/estrellas.ts";
 import { duracionPaqueteLaser } from "../agenda-publica/duraciones.ts";
 
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
@@ -49,7 +50,8 @@ async function tarjeta(token: string, interno: boolean) {
   const ps = (await rows(`tarj_paquetes?select=*&clienta_id=eq.${c.id}&order=orden`)).filter(visible);
   ps.sort((a, b) => Number(b.estado === "activo") - Number(a.estado === "activo"));
   const slug = (await rows(`agenda_sucursales?select=slug&nombre=eq.${enc(c.sucursal)}`))[0]?.slug ?? null;
-  const base = { nombre: String(c.nombre).split(/\s+/)[0], sucursal: c.sucursal, slug, agendar: AGENDA_CLIENTA.includes(c.sucursal), paquetes: ps.map(paquetePublico) };
+  await revisarReferidas(c.id).catch(() => {}); // si una amiga suya ya compró, se abona antes de mostrar
+  const base = { nombre: String(c.nombre).split(/\s+/)[0], sucursal: c.sucursal, slug, agendar: AGENDA_CLIENTA.includes(c.sucursal), paquetes: ps.map(paquetePublico), estrellas: await estrellasDe(rows, c.id) };
   if (!interno) return base;
   return { ...base, interno: { nombreCompleto: c.nombre, nivel: c.nivel, estricta: c.estricta, publicada: c.publicada, tituloCalendario: c.titulo_calendario, tel4: String(c.tel ?? "").slice(-4),
     // deno-lint-ignore no-explicit-any
@@ -92,9 +94,9 @@ async function llamar(fn: string, qs: string) {
 // Si esas funciones aún no existen o no están configuradas, no pasa nada (la actualización diaria lo cubre).
 // `msg`: además del cambio, un aviso con notificación en el pase de Google (en Apple el aviso sale solo al cambiar el campo):
 //   { tipo: "evaluacion" } al terminar la sesión · { tipo: "siguiente", fecha, hora } al agendar la siguiente.
-async function avisarWallets(token: string, msg?: { tipo: "evaluacion" | "siguiente"; fecha?: string; hora?: string }) {
+async function avisarWallets(token: string, msg?: { tipo: "evaluacion" | "siguiente" | "estrella"; fecha?: string; hora?: string; ref?: string }) {
   for (const fn of ["wallet-google", "wallet-apple"]) { try { await llamar(fn, `accion=actualizar&token=${enc(String(token))}`); } catch { /* aún no configurado */ } }
-  if (msg) { try { await llamar("wallet-google", `accion=mensaje&token=${enc(String(token))}&tipo=${msg.tipo}${msg.fecha ? `&fecha=${enc(msg.fecha)}&hora=${enc(msg.hora ?? "")}` : ""}`); } catch { /* sin pase o sin configurar */ } }
+  if (msg) { try { await llamar("wallet-google", `accion=mensaje&token=${enc(String(token))}&tipo=${msg.tipo}${msg.fecha ? `&fecha=${enc(msg.fecha)}&hora=${enc(msg.hora ?? "")}` : ""}${msg.ref ? `&ref=${enc(msg.ref)}` : ""}`); } catch { /* sin pase o sin configurar */ } }
 }
 // deno-lint-ignore no-explicit-any
 async function clientaPorToken(t: any) {
@@ -234,6 +236,36 @@ async function contextoClienta(b: Record<string, any>) {
   return { ...base, p, siguiente, minimo, durMin, dias };
 }
 
+// ---------- Referidas con estrellitas ----------
+const t10 = (t: unknown) => { const d = String(t ?? "").replace(/\D/g, ""); return d.length >= 10 ? d.slice(-10) : ""; };
+// ¿La amiga ya compró un paquete? Ticket con "(N ses)" y total >= MIN_TICKET_PAQUETE (el anticipo de $250 no cuenta). Se liga por el celular de su ficha.
+async function compraPaquete(tel: string, desde: string) {
+  const cands = await rows(`clientas?select=id,telefono&telefono=ilike.*${tel.slice(-4)}*`);
+  const ids = cands.filter((x) => t10(x.telefono) === tel).map((x) => x.id);
+  if (!ids.length) return null;
+  const tks = await rows(`tickets?select=id,servicios,total,fecha&clienta_id=in.(${ids.join(",")})&fecha=gte.${desde}&order=fecha`);
+  return tks.find((t) => (t.servicios ?? []).some((x: string) => /\(\d+\s*ses\)/i.test(x)) && Number(t.total) >= MIN_TICKET_PAQUETE) ?? null;
+}
+// deno-lint-ignore no-explicit-any
+async function abonarReferida(r: any, motivo: string, ticketId?: string) {
+  const u = await sb(`tarj_referidas?id=eq.${r.id}&estado=eq.pendiente`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ estado: "abonada", motivo, ticket_id: ticketId ?? null, abonada_en: new Date().toISOString() }) }).then((x) => x.json());
+  if (!Array.isArray(u) || !u.length) return false; // ya estaba abonada
+  const ref = (await rows(`tarj_clientas?select=token&id=eq.${r.referente_id}`))[0];
+  if (ref) await avisarWallets(ref.token, { tipo: "estrella", ref: r.id });
+  return true;
+}
+// Abona las referidas pendientes cuya amiga ya compró un paquete (de una referente o de todas)
+async function revisarReferidas(referenteId?: string) {
+  const pend = await rows(`tarj_referidas?select=*&estado=eq.pendiente${referenteId ? `&referente_id=eq.${referenteId}` : ""}&limit=60`);
+  let n = 0;
+  for (const r of pend) {
+    const desde = new Date(Date.parse(r.creado_en) - 3 * DIA).toISOString().slice(0, 10);
+    const t = await compraPaquete(r.nueva_tel, desde);
+    if (t && await abonarReferida(r, "Paquete comprado (ticket del sistema)", t.id)) n++;
+  }
+  return n;
+}
+
 // deno-lint-ignore no-explicit-any
 async function accion(b: Record<string, any>) {
   switch (b.accion) {
@@ -310,9 +342,72 @@ async function accion(b: Record<string, any>) {
         nombre: String(x.nombre).replace(/\s*\(\d+\s*ses\)\s*$/i, "").replace(/\s+(mujer|hombre)\s*$/i, "").trim(),
         zonas: String(x.incluye).replace(/\s+a elegir/gi, "").split(/,\s*|\s+y\s+/).map((z: string) => z.trim()).filter(Boolean).map((z: string) => z[0].toUpperCase() + z.slice(1)),
       })).filter((x: { zonas: string[] }) => x.zonas.length) : [];
-      return { clienta: { nombre: c.nombre, sucursal: c.sucursal, token: c.token, estricta: c.estricta }, piloto: PILOTO.includes(c.sucursal), captura, capturados, validacion, combos, dia, citas, paquetes: resumen, abiertas };
+      await revisarReferidas(c.id).catch(() => {});
+      const tel = t10(c.tel);
+      const refRow = tel ? (await rows(`tarj_referidas?select=id,estado,referente_id&nueva_tel=eq.${tel}`))[0] : null;
+      const refNombre = refRow ? (await rows(`tarj_clientas?select=nombre&id=eq.${refRow.referente_id}`))[0]?.nombre ?? null : null;
+      const referida = refRow ? { id: refRow.id, estado: refRow.estado, referente: refNombre } : null;
+      return { clienta: { nombre: c.nombre, sucursal: c.sucursal, token: c.token, estricta: c.estricta }, piloto: PILOTO.includes(c.sucursal), captura, capturados, validacion, combos, dia, citas, paquetes: resumen, abiertas, referida, estrellas: await estrellasDe(rows, c.id) };
     }
 
+    case "referente_buscar": {
+      await staff(b);
+      const q = String(b.q ?? "").trim().slice(0, 60);
+      if (q.length < 3) return { resultados: [] };
+      const digs = q.replace(/\D/g, "");
+      const filtro = digs.length >= 4 ? `tel=ilike.*${digs.slice(-10)}*` : `nombre=ilike.*${enc(q.replace(/[*%]/g, " "))}*`;
+      const r = await rows(`tarj_clientas?select=id,nombre,sucursal,tel&${filtro}&order=nombre&limit=8`);
+      return { resultados: r.map((x) => ({ id: x.id, nombre: x.nombre, sucursal: x.sucursal, tel4: String(x.tel ?? "").slice(-4) })) };
+    }
+    case "referida_registrar": {
+      // Recepción, con la tarjeta de la amiga (nueva) escaneada: anota quién la recomendó. La ⭐ se abona cuando compra su paquete.
+      await staff(b);
+      const { c } = await clientaPorToken(b.token);
+      if (b.sucursal !== c.sucursal) falla(`Esta clienta es de ${c.sucursal}. Inicia sesión con esa sucursal.`);
+      const tel = t10(c.tel); if (!tel) falla("Esta clienta no tiene celular en su ficha: sin él no se puede registrar la recomendación.");
+      const ref = (await rows(`tarj_clientas?select=id,nombre,tel&id=eq.${enc(String(b.referente_id ?? ""))}`))[0]; if (!ref) falla("No encontramos a la clienta que la recomendó.");
+      if (ref.id === c.id || t10(ref.tel) === tel) falla("Una clienta no se puede recomendar a sí misma.");
+      const antes = new Date(Date.now() - 30 * DIA).toISOString().slice(0, 10);
+      // deno-lint-ignore no-explicit-any
+      const yaViene = (await rows(`tarj_paquetes?select=sesiones&clienta_id=eq.${c.id}`)).some((p: any) => (p.sesiones ?? []).some((s: any) => s.fecha && s.fecha < antes && !s.fut));
+      if (yaViene) falla("Esta clienta ya viene desde antes: la recomendación solo cuenta para clientas nuevas.");
+      const ya = (await rows(`tarj_referidas?select=id,estado&nueva_tel=eq.${tel}`))[0]; if (ya) falla("Esta clienta ya tiene una recomendación registrada.");
+      const ins = await sb("tarj_referidas", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ referente_id: ref.id, nueva_id: c.id, nueva_tel: tel, nueva_nombre: c.nombre, sucursal: c.sucursal, registrado_por: String(b.usuario ?? "").slice(0, 60) || null }) });
+      const fila = await ins.json(); if (!ins.ok) throw new Error("tarj_referidas: " + JSON.stringify(fila).slice(0, 200));
+      await revisarReferidas(ref.id).catch(() => {}); // si ya compró, se abona al momento
+      const est = (await rows(`tarj_referidas?select=estado&id=eq.${fila[0].id}`))[0]?.estado;
+      return { ok: true, estado: est, referente: ref.nombre };
+    }
+    case "referida_abonar": {
+      // Recepción confirma a mano (la compra no se ve en el sistema, p. ej. pagó con otro número)
+      await staff(b);
+      const r = (await rows(`tarj_referidas?select=*&id=eq.${enc(String(b.id ?? ""))}`))[0]; if (!r) falla("Recomendación no encontrada.");
+      if (r.estado !== "pendiente") falla("Esta recomendación ya no está pendiente.");
+      await abonarReferida(r, `Abonada a mano por ${String(b.usuario ?? "").slice(0, 40)}`);
+      return { ok: true };
+    }
+    case "referida_rechazar": {
+      await staff(b);
+      const r = await sb(`tarj_referidas?id=eq.${enc(String(b.id ?? ""))}&estado=eq.pendiente`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ estado: "rechazada", motivo: String(b.motivo ?? "Rechazada en recepción").slice(0, 200) }) });
+      if (!r.ok) throw new Error("tarj_referidas: " + (await r.text()).slice(0, 200));
+      return { ok: true };
+    }
+    case "premio_canjear": {
+      // Recepción canjea un premio de la clienta (escaneada): descuenta las estrellas
+      await staff(b);
+      const { c } = await clientaPorToken(b.token);
+      const p = PREMIOS.find((x) => x.tipo === b.tipo) ?? falla("Premio no válido.");
+      const e = await estrellasDe(rows, c.id);
+      if (e.disponibles < p.costo) falla(`Le faltan ${p.costo - e.disponibles} ⭐ para ${p.nombre.toLowerCase()}.`);
+      const r = await sb("tarj_premios", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ tarj_id: c.id, tipo: p.tipo, estrellas: p.costo, canjeado_por: String(b.usuario ?? "").slice(0, 60) || null }) });
+      if (!r.ok) throw new Error("tarj_premios: " + (await r.text()).slice(0, 200));
+      await avisarWallets(c.token);
+      return { ok: true, estrellas: await estrellasDe(rows, c.id) };
+    }
+    case "referidas_revisar": {
+      if (!b._sync) falla("No autorizado.");
+      return { ok: true, abonadas: await revisarReferidas() };
+    }
     case "potencias_ver": {
       // Cosmetóloga: zonas de la sesión de hoy, lo ya capturado hoy y las últimas potencias por zona (para partir de lo anterior).
       await staff(b);
@@ -517,6 +612,6 @@ async function accion(b: Record<string, any>) {
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
-  try { return json(await accion(await req.json())); }
+  try { const b = await req.json(); b._sync = !!env("SYNC_KEY") && req.headers.get("x-sync-key") === env("SYNC_KEY"); return json(await accion(b)); }
   catch (e) { if (e instanceof Falla) return json({ error: e.message }, 400); console.error(e); return json({ error: "No pudimos completar la solicitud. Intenta de nuevo." }, 500); }
 });

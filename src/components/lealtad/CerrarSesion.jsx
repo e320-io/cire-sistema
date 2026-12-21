@@ -4,6 +4,7 @@ import { urlPreview } from "../../lib/lealtad.js";
 import { SUCURSALES_NAMES } from "../../lib/constantes.js";
 import SelloRecepcion from "./SelloRecepcion.jsx";
 import Potencias from "./Potencias.jsx";
+import Referidas from "./Referidas.jsx";
 import CapturaPaquetes, { filasIniciales, errorFilas } from "./CapturaPaquetes.jsx";
 
 // Recepción escanea el QR de la clienta al terminar su sesión: ve la cita de HOY del Google Calendar, marca si se hicieron
@@ -165,6 +166,7 @@ export default function CerrarSesion({ session, token, onClose }) {
         </Caja>
         {verPot && <Potencias sucursal={sucursal} token={token} onClose={() => setVerPot(false)} />}
         {err && <Caja style={{ color: "#ff6b6b" }}>{err}</Caja>}
+        {d && <Referidas sucursal={sucursal} token={token} d={d} onCambio={cargar} />}
         {d && !d.captura && d.paquetes.length > 0 && <Caja>
           {d.paquetes.map((p, i) => <div key={i} style={{ marginBottom: i < d.paquetes.length - 1 ? 10 : 0 }}><b>{p.nombre}</b> · {p.sellos}{p.total ? ` de ${p.total}` : " sesiones"}<Barra sellos={p.sellos} total={p.total} /></div>)}
           <a href={urlPreview(d.clienta.token)} target="_blank" rel="noreferrer" style={{ fontSize: 12, display: "inline-block", marginTop: 10 }}>Ver tarjeta completa</a>
