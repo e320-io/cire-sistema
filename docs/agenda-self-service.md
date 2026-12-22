@@ -116,3 +116,9 @@ Después de pagar, la clienta entra a `/agendar/<slug>?nombre=&tel=&zonas=&regal
 - **Aviso al equipo** (los mismos `avisos_tel` de la sucursal): plantilla nueva **`agenda_cita_tienda_en_linea`** (Utility, es_MX), con el texto y el ejemplo en `plantillas.ts`: "🛍️ Nueva cita agendada desde la tienda en línea de CIRE {{1}}…" con clienta, celular, folio de venta, qué compró, regalo, total pagado, primera sesión y cuándo. **Hay que crearla y aprobarla en Meta.** Mientras no exista, se manda `agenda_cita_nueva` con todo el resumen de la venta en el Estatus, así que el aviso llega igual.
 - **Avisos de ventas a más personas:** el secreto opcional `TIENDA_AVISOS_TEL` (números separados por coma, formato 521XXXXXXXXXX) recibe TODAS las ventas en línea de cualquier sucursal, además de los `avisos_tel` de la sucursal. No hace falta volver a desplegar al cambiarlo.
 - Puesta en marcha: `supabase secrets set TIENDA_AGENDA_SECRET="<el mismo valor que en Vercel de cire-site>"` y `supabase functions deploy agenda-publica`.
+## Aviso a HighLevel (GHL)
+Cuando una clienta reserva en `/agendar` (también con compra en la tienda), `ghl.ts` lo refleja en la sub-cuenta Cire Depilación: busca o crea el contacto por celular, pone las etiquetas `cita_agendada`, `con_sucursal` y la de su sucursal, mueve o crea sus tarjetas (Ventas → Cita Agendada; General → su sucursal), llena Sucursal y Servicio, deja una nota y la saca de "Sin Contestar".
+- **No manda mensajes** y va en segundo plano: si GHL falla, la cita queda hecha y el error sale en los logs de `agenda-publica` ("GHL no se actualizó").
+- **Encender o apagar:** secreto `GHL_TOKEN` (Private Integration con ver y editar contactos y oportunidades). Sin el secreto no se manda nada.
+- **Todavía no avisa** al reagendar, al subir comprobante ni en las citas de `/agendar-equipo`.
+- Los IDs de campos, embudos y etapas están fijos en `ghl.ts`: si se recrean en GHL, hay que cambiarlos ahí.
