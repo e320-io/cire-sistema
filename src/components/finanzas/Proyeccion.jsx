@@ -3,7 +3,7 @@ import {
   ComposedChart, Bar, Line, Area, XAxis, YAxis, CartesianGrid, Tooltip,
   ReferenceLine, ResponsiveContainer, BarChart, Cell, LabelList,
 } from "recharts";
-import { CLAUDE_KEY } from "../../lib/supabase.js";
+import { pedirIA } from "../../lib/puente.js";
 import { useT } from "../../lib/theme.jsx";
 import { COLORES, SUCURSALES_NAMES, fmt, cdmx } from "../../lib/constantes.js";
 import { indiceEstacionalPooled, backtestWalkForward, proyectar, BASES_CALCULO, siguienteMes } from "./forecast.js";
@@ -112,14 +112,11 @@ export default function Proyeccion({ historial, sucVisible, periodo }) {
   }, [modelo, tickets, sucVisible, mesObjetivoAnioAnt, diasObjetivo, distribSemanalPooled]);
 
   const generarInsight = async () => {
-    if (!CLAUDE_KEY) { alert("Agrega VITE_CLAUDE_KEY en .env.local para usar la IA"); return; }
     setLoadingInsight(true); setInsight("");
     const resumen = filas.map((f) => ({ sucursal: f.sucursal, proyeccion: f.activo.punto, rango: [f.lo, f.hi], mesesUsados: f.mesesUsados }));
     const prompt = `Eres el analista de datos de CIRE (salones de depilación láser en México). Ya tienes el modelo estadístico calibrado (índice estacional agrupado por temporada + nivel reciente por sucursal, con backtest walk-forward: MAPE ${modelo.backtest.mape}%, sesgo ${(modelo.backtest.sesgo * 100).toFixed(1)}%, ${modelo.backtest.n} pronósticos de prueba). Tu tarea es dar un insight breve y OKRs semanales para ${monthLabel(mesObjetivo)}.\n\nPROYECCIÓN POR SUCURSAL (base: ${BASES_CALCULO.find((b) => b.k === baseCalculo).l}):\n${JSON.stringify(resumen, null, 2)}\n\nResponde SOLO con JSON válido:\n{"insight":"2-3 oraciones: qué dice el modelo, dónde hay más incertidumbre, y una recomendación concreta","semanas_okr":[{"sem":1,"pct":numero,"razon":"texto"},{"sem":2,"pct":numero,"razon":"texto"},{"sem":3,"pct":numero,"razon":"texto"},{"sem":4,"pct":numero,"razon":"texto"}]}`;
     try {
-      const res = await fetch("https://api.anthropic.com/v1/messages", { method: "POST",
-        headers: { "x-api-key": CLAUDE_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json", "anthropic-dangerous-direct-browser-access": "true" },
-        body: JSON.stringify({ model: "claude-haiku-4-5-20251001", max_tokens: 700, messages: [{ role: "user", content: prompt }] }) });
+      const res = await pedirIA({ model: "claude-haiku-4-5-20251001", max_tokens: 700, messages: [{ role: "user", content: prompt }] });
       const json = await res.json();
       const txt = json.content?.[0]?.text || "{}";
       const match = txt.match(/\{[\s\S]*\}/);

@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef, useMemo, useContext, Fragment } from "react";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
-import { SUPABASE_URL, SUPABASE_KEY, META_TOKEN, META_ACCOUNT, CLAUDE_KEY, supabase, BOT_SB_URL, BOT_SB_KEY, BOT_API_URL, botSB } from "./lib/supabase.js";
+import { SUPABASE_URL, SUPABASE_KEY, META_ACCOUNT, supabase, BOT_API_URL } from "./lib/supabase.js";
+import { botSB, pedirIA, pedirMeta, setCredencialesPuente } from "./lib/puente.js";
 import { ThemeCtx, mkT, useT } from "./lib/theme.jsx";
 import CerrarSesion from "./components/lealtad/CerrarSesion.jsx";
 import EscanerTarjeta from "./components/lealtad/EscanerTarjeta.jsx";
@@ -4515,13 +4516,11 @@ function BotWhatsApp({session}){
   }
 
   async function loadBranches(){
-    if(!botSB)return;
     const{data}=await botSB.from("branches").select("id,name").eq("is_active",true).order("name");
     setBranches(data||[]);
   }
 
   async function loadLeads(){
-    if(!botSB)return;
     const{data}=await botSB.from("leads")
       .select("id,name,phone,stage,label,source,created_at,branch_id,business_id,branches(name)")
       .order("created_at",{ascending:false}).limit(300);
@@ -4566,7 +4565,6 @@ function BotWhatsApp({session}){
   }
 
   async function loadMessages(leadId,initial){
-    if(!botSB)return;
     if(initial){setLoadingMsgs(true);setMessages([]);setConversations([]);}
     const{data:convs}=await botSB.from("conversations").select("id,status,created_at,bot_paused").eq("lead_id",leadId).order("created_at",{ascending:true});
     const cids=(convs||[]).map(c=>c.id);
@@ -4578,7 +4576,6 @@ function BotWhatsApp({session}){
   }
 
   async function loadAnticipos(){
-    if(!botSB)return;
     const{data}=await botSB.from("pending_appointments")
       .select("*,leads(name,phone,stage,branch_id,branches(name))").in("status",["pendiente","comprobante_recibido"]).order("created_at",{ascending:false});
     let r=data||[];
@@ -4591,7 +4588,7 @@ function BotWhatsApp({session}){
 
   async function handleTakeover(paused){
     const conv=conversations.find(c=>c.status==="activa"||c.status==="escalada");
-    if(!conv||!botSB)return;
+    if(!conv)return;
     setBotPaused(paused);setTakingOver(true);
     await botSB.from("conversations").update({bot_paused:paused}).eq("id",conv.id);
     setTakingOver(false);
@@ -4618,7 +4615,7 @@ function BotWhatsApp({session}){
 
   async function handleKanbanTakeover(paused){
     const conv=conversations.find(c=>c.status==="activa"||c.status==="escalada");
-    if(!conv||!botSB)return;
+    if(!conv)return;
     setBotPaused(paused);setTakingOver(true);
     await botSB.from("conversations").update({bot_paused:paused}).eq("id",conv.id);
     setTakingOver(false);
@@ -4679,7 +4676,6 @@ function BotWhatsApp({session}){
   }
 
   async function handleLabelChange(leadId,newLabelKey){
-    if(!botSB)return;
     setChangingLabel(true);
     try{
       const{error}=await botSB.from("leads").update({label:newLabelKey||null,updated_at:new Date().toISOString()}).eq("id",leadId);
@@ -4691,7 +4687,6 @@ function BotWhatsApp({session}){
   }
 
   async function handleStageChange(leadId,newStage){
-    if(!botSB)return;
     setLeads(prev=>prev.map(l=>l.id===leadId?{...l,stage:newStage}:l));
     if(selected?.id===leadId)setSelected(prev=>({...prev,stage:newStage}));
     try{
@@ -4701,7 +4696,6 @@ function BotWhatsApp({session}){
   }
 
   async function confirmarAnticipo(id){
-    if(!botSB)return;
     setConfirmingId(id);
     try{await botSB.from("pending_appointments").update({status:"confirmado"}).eq("id",id);await loadAnticipos();await loadLeads();}
     finally{setConfirmingId(null);}
@@ -4763,7 +4757,6 @@ function BotWhatsApp({session}){
 
   const sep=light?"rgba(0,0,0,0.08)":"rgba(255,255,255,0.08)";
 
-  if(!botSB)return<div style={{padding:"40px",textAlign:"center",color:T.sub}}>Configura VITE_BOT_SUPABASE_URL y VITE_BOT_SUPABASE_KEY en .env</div>;
 
   return(
     <div style={{display:"flex",flexDirection:"column",height:"100%",minHeight:0,overflow:"hidden"}}>
@@ -6204,8 +6197,8 @@ function Dashboard({session=null,onLogout,sucursalesFiltro=null,sucursalesPropia
           if(ym==="2026-07"&&mixtoFallback){
             let mixtoOK=false;
             try{
-              const urlMixto=`https://graph.facebook.com/v19.0/${JULIO26_MIXTO_ADSET_ID}/insights?fields=spend,actions&time_range={"since":"${since}","until":"${until}"}&time_increment=1&limit=100&access_token=${META_TOKEN}`;
-              const resMixto=await fetch(urlMixto);const jsonMixto=await resMixto.json();
+              const urlMixto=`https://graph.facebook.com/v19.0/${JULIO26_MIXTO_ADSET_ID}/insights?fields=spend,actions&time_range={"since":"${since}","until":"${until}"}&time_increment=1&limit=100`;
+              const resMixto=await pedirMeta(urlMixto);const jsonMixto=await resMixto.json();
               const diasMixto=jsonMixto.data||[];
               if(!jsonMixto.error&&diasMixto.length>0){
                 mixtoOK=true;
@@ -7328,20 +7321,11 @@ function AsistenteVirtual({ session }) {
         return { role: m.role, content: m.content };
       });
 
-      const res = await fetch("https://api.anthropic.com/v1/messages", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-api-key": CLAUDE_KEY,
-          "anthropic-version": "2023-06-01",
-          "anthropic-dangerous-direct-browser-access": "true"
-        },
-        body: JSON.stringify({
-          model: "claude-haiku-4-5-20251001",
-          max_tokens: 800,
-          system: modo === "soporte" ? PROMPT_SOPORTE : PROMPT_SUGERENCIA,
-          messages: apiMessages
-        })
+      const res = await pedirIA({
+        model: "claude-haiku-4-5-20251001",
+        max_tokens: 800,
+        system: modo === "soporte" ? PROMPT_SOPORTE : PROMPT_SUGERENCIA,
+        messages: apiMessages
       });
       const data = await res.json();
       const resp = data.content?.[0]?.text || "No pude obtener respuesta. Por favor intenta de nuevo. 😅";
@@ -7610,7 +7594,7 @@ export default function App(){
   // Tarjeta de lealtad: token del QR escaneado (también si abrieron /sello/<token> y tuvieron que iniciar sesión)
   const[tokenSello,setTokenSello]=useState(()=>/^\/sello\//.test(rutaLimpia())?tokenDe(rutaLimpia()):null);
   // Se fijan durante el render (no en un efecto): los hijos (p. ej. la pantalla de cerrar sesión abierta desde un enlace /sello/...) piden datos en su propio efecto, que corre ANTES que el del padre.
-  setCredencialesLealtad(session?.usuario,supaUser?.password_hash);setCredencialesOpiniones(session?.usuario,supaUser?.password_hash);setCredencialesEspera(session?.usuario,supaUser?.password_hash);
+  setCredencialesLealtad(session?.usuario,supaUser?.password_hash);setCredencialesPuente(session?.usuario,supaUser?.password_hash);setCredencialesOpiniones(session?.usuario,supaUser?.password_hash);setCredencialesEspera(session?.usuario,supaUser?.password_hash);
   const[verHoy,setVerHoy]=useState(()=>rutaLimpia()==="/hoy");
   const cerrarHoy=()=>{setVerHoy(false);if(rutaLimpia()==="/hoy")history.replaceState(null,"",PREFIJO_SISTEMA||"/");};
   const cerrarSello=()=>{setTokenSello(null);if(/^\/sello\//.test(rutaLimpia()))history.replaceState(null,"",PREFIJO_SISTEMA||"/");};

@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useCallback } from "react";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, LabelList } from "recharts";
 import { useT } from "../../lib/theme.jsx";
 import { CUENTAS } from "../meta/rendimiento.js";
-import { META_TOKEN } from "../../lib/supabase.js";
+import { pedirMeta } from "../../lib/puente.js";
 
 // Mismo criterio de "mensajes" que usa el resto del Resumen (con respaldo para campañas viejas).
 const accion = (acts, t) => Number((acts || []).find((z) => z.action_type === t)?.value || 0);
@@ -18,13 +18,13 @@ async function anunciosCuenta(cuenta, since, until) {
     level: "ad", fields: "ad_name,adset_name,campaign_name,spend,actions",
     time_range: JSON.stringify({ since, until }),
     filtering: JSON.stringify([{ field: "spend", operator: "GREATER_THAN", value: 0 }]),
-    limit: "500", access_token: META_TOKEN,
+    limit: "500",
   });
   let url = `https://graph.facebook.com/v19.0/act_${cuenta.id}/insights?${params}`;
   const filas = [];
   try {
     while (url) {
-      const json = await (await fetch(url)).json();
+      const json = await (await pedirMeta(url)).json();
       if (json.error) return { filas, error: json.error.message };
       (json.data || []).forEach((r) => filas.push({ anuncio: r.ad_name, conjunto: r.adset_name, campana: r.campaign_name, gasto: Number(r.spend || 0), mensajes: mensajesDe(r.actions) }));
       url = json.paging?.next;

@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { useT } from "../../lib/theme.jsx";
 import { COLORES, fmt, fmtN, hoy } from "../../lib/constantes.js";
-import { META_TOKEN, supabase } from "../../lib/supabase.js";
+import { supabase } from "../../lib/supabase.js";
 import VentasAnuncios from "./VentasAnuncios.jsx";
 import VentasTabla from "./VentasTabla.jsx";
 import { CUENTAS, SUCURSALES, anunciosDeCuenta, conVeredicto, porCuenta, porServicio, porSucursal, porSucursalServicio, totales, esperadoVenta, mensajesPorHora, etiquetaSucursal, servicioDash } from "./rendimiento.js";
@@ -182,7 +182,7 @@ export default function RendimientoMeta({ mes, usuario }) {
   useEffect(() => { cargarVentas(); }, [cargarVentas]);
 
   const cargar = useCallback(async () => {
-    if (!META_TOKEN || CUENTAS.length === 0) { setErrores([{ cuenta: "Configuración", mensaje: "Falta VITE_META_TOKEN o VITE_META_ACCOUNT." }]); return; }
+    if (CUENTAS.length === 0) { setErrores([{ cuenta: "Configuración", mensaje: "Falta VITE_META_ACCOUNTS." }]); return; }
     setCargando(true);
     const [y, m] = mes.split("-").map(Number);
     const esHoy = modo === "hoy";

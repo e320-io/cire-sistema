@@ -1,4 +1,5 @@
-import { META_TOKEN, META_ACCOUNT } from "./supabase.js";
+import { META_ACCOUNT } from "./supabase.js";
+import { pedirMeta } from "./puente.js";
 
 // Desde noviembre 2026 cada sucursal tiene su propia cuenta publicitaria (Oriente, Metepec) o comparte la
 // de Valle · Polanco · Coapa. Antes de esa fecha todo vive en META_ACCOUNT y se reparte por nombre de adset.
@@ -61,7 +62,7 @@ function fraccionCompartida(r, fracAdset) {
 async function paginar(url) {
   const filas = [];
   while (url) {
-    const j = await (await fetch(url)).json();
+    const j = await (await pedirMeta(url)).json();
     if (j.error) return { filas, error: j.error };
     filas.push(...(j.data || []));
     url = j.paging?.next;
@@ -70,7 +71,7 @@ async function paginar(url) {
 }
 
 const cuentaUrl = (id, since, until, level, diario, extra = "") =>
-  `${API}/act_${id}/insights?fields=${extra}${FIELDS}&time_range={"since":"${since}","until":"${until}"}&level=${level}${diario ? "&time_increment=1" : ""}&limit=${diario ? 100 : 200}&access_token=${META_TOKEN}`;
+  `${API}/act_${id}/insights?fields=${extra}${FIELDS}&time_range={"since":"${since}","until":"${until}"}&level=${level}${diario ? "&time_increment=1" : ""}&limit=${diario ? 100 : 200}`;
 
 /**
  * Lee insights a nivel adset (cada fila con `_fraccion` ya calculada para el periodo nuevo).

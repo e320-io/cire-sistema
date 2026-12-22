@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from "react";
-import { supabase, META_TOKEN, META_ACCOUNT, CLAUDE_KEY } from "../../lib/supabase.js";
+import { supabase, META_ACCOUNT } from "../../lib/supabase.js";
+import { pedirIA, pedirMeta } from "../../lib/puente.js";
 import { useT } from "../../lib/theme.jsx";
 import { USUARIOS, SUCURSALES_NAMES, COLORES, fmt, cdmx, normName } from "../../lib/constantes.js";
 import { getCatalogo } from "../../lib/catalogo.js";
@@ -170,10 +171,10 @@ function EstadoFinanciero({sucursalesFiltro=null,sucursalesPropias=null,esAdmin=
       fetchVentasDB(dA,hA),
     ]);
     setVentas(ventasMap);setVentasAnt(ventasAntMap);setGastos(g||[]);
-    if(META_TOKEN&&META_ACCOUNT){
+    if(META_ACCOUNT){
       try{
-        const url=`https://graph.facebook.com/v19.0/act_${META_ACCOUNT}/insights?fields=campaign_name,adset_name,spend&time_range={"since":"${desde}","until":"${hasta}"}&level=adset&limit=200&access_token=${META_TOKEN}`;
-        const json=await(await fetch(url)).json();
+        const url=`https://graph.facebook.com/v19.0/act_${META_ACCOUNT}/insights?fields=campaign_name,adset_name,spend&time_range={"since":"${desde}","until":"${hasta}"}&level=adset&limit=200`;
+        const json=await(await pedirMeta(url)).json();
         const ms={};SUCURSALES_NAMES.forEach(s=>{ms[s]=0;});
         (json.data||[]).forEach(r=>{const nm=(r.adset_name||"").toLowerCase();const cn=(r.campaign_name||"").toLowerCase();const comb=nm+" "+cn;const sp=Number(r.spend||0);const n=SUCURSALES_NAMES.length;if(cn.includes("axila gratis")){SUCURSALES_NAMES.forEach(s=>{ms[s]+=sp/n;});}else if(comb.includes("coapa")){ms["Coapa"]+=sp;}else if(nm.includes("valle")){ms["Valle"]+=sp/2;ms["Polanco"]+=sp/2;}else if(nm.includes("5 sucursales")){SUCURSALES_NAMES.forEach(s=>{ms[s]+=sp/n;});}else{SUCURSALES_NAMES.forEach(s=>{if(nm.includes(s.toLowerCase()))ms[s]+=sp;});}});
         setMetaGs(ms);
@@ -604,7 +605,6 @@ function EstadoFinanciero({sucursalesFiltro=null,sucursalesPropias=null,esAdmin=
   const actualizarFormaPago=async(id,val)=>{await supabase.from("gastos_operativos").update({forma_pago:val}).eq("id",id);setEditMetodoId(null);await cargar();};
 
   const analizarIA=async()=>{
-    if(!CLAUDE_KEY){alert("Agrega VITE_CLAUDE_KEY en .env.local para usar la IA");return;}
     setAiLoad(true);setAiTxt("");
     const sucs=vista==="individual"?[sucSel]:vista==="consolidado"?sucMulti.filter(s=>sucVisible.includes(s)):sucVisible;
     const data=sucs.map(s=>{
@@ -613,13 +613,11 @@ function EstadoFinanciero({sucursalesFiltro=null,sucursalesPropias=null,esAdmin=
     });
     const prompt=`Eres asesor financiero de CIRE, salones de depilación láser en México. Analiza el período ${etiq(periodo)} e interpreta los resultados para las dueñas y gerentes del negocio de forma clara, directa y sin tecnicismos.\n\nDatos:\n${JSON.stringify(data,null,2)}\n\nResponde en español con:\n**Resumen del mes** (2-3 oraciones simples sobre cómo le fue al negocio)\n\n**Puntos clave** (3 bullets: qué salió bien, qué hay que atender, qué es urgente si aplica)\n\n**Recomendación concreta** (1 acción específica para el próximo mes)\n\nSé honesta y usa los nombres de las sucursales. Los montos son en pesos mexicanos.`;
     try{
-      const res=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",
-        headers:{"x-api-key":CLAUDE_KEY,"anthropic-version":"2023-06-01","content-type":"application/json","anthropic-dangerous-direct-browser-access":"true"},
-        body:JSON.stringify({model:"claude-haiku-4-5-20251001",max_tokens:900,messages:[{role:"user",content:prompt}]})});
+      const res=await pedirIA({model:"claude-haiku-4-5-20251001",max_tokens:900,messages:[{role:"user",content:prompt}]});
       const json=await res.json();
       if(!res.ok){setAiTxt(`Error de la IA (${res.status}): ${json.error?.message||JSON.stringify(json)}`);return;}
       setAiTxt(json.content?.[0]?.text||"Sin respuesta de la IA.");
-    }catch(e){setAiTxt(`Error al conectar con la IA: ${e.message}. Verifica tu VITE_CLAUDE_KEY en .env.local`);}
+    }catch(e){setAiTxt(`Error al conectar con la IA: ${e.message}`);}
     setAiLoad(false);
   };
 

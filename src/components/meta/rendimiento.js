@@ -1,4 +1,5 @@
-import { META_TOKEN, META_ACCOUNT } from "../../lib/supabase.js";
+import { META_ACCOUNT } from "../../lib/supabase.js";
+import { pedirMeta } from "../../lib/puente.js";
 
 const API = "https://graph.facebook.com/v19.0";
 const ACCIONES_MENSAJE = [
@@ -69,13 +70,12 @@ export async function anunciosDeCuenta(cuenta, since, until) {
     time_range: JSON.stringify({ since, until }),
     filtering: JSON.stringify([{ field: "spend", operator: "GREATER_THAN", value: 0 }]),
     limit: "200",
-    access_token: META_TOKEN,
   });
   let url = `${API}/act_${cuenta.id}/insights?${params}`;
   const filas = [];
   try {
     while (url) {
-      const res = await fetch(url);
+      const res = await pedirMeta(url);
       const json = await res.json();
       if (json.error) return { filas, error: json.error.message };
       for (const r of json.data || []) {
@@ -165,13 +165,12 @@ export async function mensajesPorHora(cuenta, dia) {
     breakdowns: "hourly_stats_aggregated_by_advertiser_time_zone",
     time_range: JSON.stringify({ since: dia, until: dia }),
     limit: "500",
-    access_token: META_TOKEN,
   });
   let url = `${API}/act_${cuenta.id}/insights?${params}`;
   const crudas = [];
   try {
     while (url) {
-      const json = await (await fetch(url)).json();
+      const json = await (await pedirMeta(url)).json();
       if (json.error) return { filas: [], error: json.error.message };
       for (const r of json.data || []) {
         const acc = (r.actions || []).find((a) => ACCIONES_MENSAJE.includes(a.action_type));
