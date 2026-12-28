@@ -1,6 +1,10 @@
 {
   "rewrites": [
     {
+      "source": "/reporte-carla",
+      "destination": "/reporte-carla.html"
+    },
+    {
       "source": "/agendar",
       "destination": "/index.html"
     },

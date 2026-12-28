@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="es-MX"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reportes de Carla</title>
+<meta name="robots" content="noindex,nofollow">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:light;--bg:#fff;--ink:#0c3533;--soft:#43706d;--field:#c9f9f5;--line:#4f9f9a;--deep:#0a6661;--on:#fff}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;color:var(--ink);font:17px/1.5 Jost,Futura,"Century Gothic",sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,52px) max(5vw,16px)}
+.in{max-width:1080px;margin:auto}
+.top{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(24px,5vw,64px);align-items:start}
+h1{font-size:clamp(34px,5vw,50px);line-height:1.05;font-weight:500;margin:14px 0}
+h2{font-size:28px;line-height:1.1;font-weight:500;margin:0}
+header p{margin:0 0 12px;max-width:42ch}
+.logo{width:min(230px,52vw);height:auto;display:block;margin-left:-10px}
+form{background:var(--field);border-radius:18px;padding:clamp(18px,3vw,30px);display:grid;gap:16px}
+label,legend{font-weight:500;display:block;margin-bottom:5px;padding:0}
+small{color:var(--soft);font-size:14px;font-weight:400}
+input:not([type=radio]),textarea{width:100%;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:46px}
+textarea{resize:vertical;min-height:88px}
+fieldset{border:0;margin:0;padding:0}
+.ops{display:flex;flex-wrap:wrap;gap:8px}
+.ops label{margin:0;position:relative;font-weight:400}
+.ops input{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:pointer}
+.ops span{background:var(--bg);display:flex;align-items:center;min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:22px}
+.ops input:checked+span{background:var(--deep);border-color:var(--deep);color:var(--on)}
+:focus-visible,.ops input:focus-visible+span{outline:3px solid var(--deep);outline-offset:2px}
+button{font:inherit;font-weight:500;min-height:46px;border-radius:23px;padding:0 22px;border:1px solid var(--deep);background:none;color:var(--deep);cursor:pointer}
+button.main{background:var(--deep);color:var(--on)}button:disabled{opacity:.55;cursor:default}
+#msg{margin:0;font-weight:500}#msg:empty{display:none}
+@media(max-width:760px){.top{grid-template-columns:minmax(0,1fr)}.logo{width:150px}}
+</style></head><body>
+<header class="band"><div class="in top">
+<div>
+<img class="logo" src="/logo-cire-turquesa.png" width="480" height="480" alt="CIRE, arte en depilación">
+<h1>¿Carla se equivocó? Cuéntanos</h1>
+<p>Reporta un error o una mejora del WhatsApp de Coapa. Con el celular de la clienta encontramos la plática en GHL y corregimos a Carla.</p>
+<p>Si la clienta sigue esperando, contéstale primero tú desde GHL.</p>
+</div>
+<form id="f" novalidate>
+<div><label for="tel">Celular de la clienta <small>10 dígitos, como aparece en GHL</small></label><input id="tel" name="tel" inputmode="tel" autocomplete="off" maxlength="20"></div>
+<fieldset><legend>¿Qué quieres reportar?</legend><div class="ops">
+<label><input type="radio" id="t1" name="tipo" value="Error" checked><span>Un error</span></label>
+<label><input type="radio" id="t2" name="tipo" value="Sugerencia"><span>Una sugerencia</span></label></div></fieldset>
+<div><label for="que">¿Qué pasó?</label><textarea id="que" name="que" maxlength="2000"></textarea></div>
+<div><label for="mejor">¿Qué debió contestar o hacer? <small>Opcional</small></label><textarea id="mejor" name="mejor" maxlength="2000"></textarea></div>
+<div><label for="quien">Tu nombre</label><input id="quien" name="quien" autocomplete="off" maxlength="60"></div>
+<p id="msg" role="status"></p>
+<button class="main" id="env">Enviar reporte</button>
+</form></div></header>
+<script>
+{
+const API='https://jsiobnixoibpanhnbxvj.supabase.co/functions/v1/reporte-carla';
+const $=i=>document.getElementById(i),f=$('f');
+const lee=k=>{try{return localStorage.getItem(k)||''}catch{return ''}},guarda=(k,v)=>{try{localStorage.setItem(k,v)}catch{}};
+const di=t=>{$('msg').textContent=t};
+// La clave llega en el link (#k=...) y se queda guardada en este celular o computadora.
+let clave=new URLSearchParams(location.hash.slice(1)).get('k')||'';
+if(clave)guarda('rc-clave',clave);else clave=lee('rc-clave');
+if(!clave)di('Abre esta página con el link completo que te compartieron.');
+$('quien').value=lee('rc-quien');
+f.addEventListener('submit',async e=>{
+  e.preventDefault();if($('env').disabled)return;
+  const d=$('tel').value.replace(/\D/g,''),que=$('que').value.trim(),quien=$('quien').value.trim();
+  const falta=d.length<10?['tel','Revisa el celular: deben ser 10 dígitos.']:!que?['que','Escribe qué pasó.']:!quien?['quien','Escribe tu nombre.']:null;
+  if(falta){di(falta[1]);$(falta[0]).focus();return}
+  $('env').disabled=true;$('env').textContent='Enviando…';di('');
+  try{
+    const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({clave,tel:d,tipo:f.tipo.value,que,mejor:$('mejor').value,quien})});
+    const j=await r.json().catch(()=>({}));
+    if(r.ok&&j.ok){guarda('rc-quien',quien);$('tel').value=$('que').value=$('mejor').value='';di('Listo, quedó registrado. ¡Gracias!')}
+    else di(j.error||'No se pudo guardar. Intenta otra vez en un minuto.');
+  }catch{di('No hay conexión. Tu reporte sigue aquí: intenta otra vez.')}
+  $('env').disabled=false;$('env').textContent='Enviar reporte';
+});
+}
+</script></body></html>
