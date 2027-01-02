@@ -8,7 +8,7 @@ La clienta escribe nombre + celular, ve su cita, elige otro horario libre (misma
 - Duración = fin − inicio del evento original.
 - Solo 1 reagendado por cita (`agenda_reagendas.event_id` es unique + marca `reagendada=1` en el evento).
 - Solo si faltan ≥ 12 h para la cita (`anticipacion_horas`), y el nuevo horario también debe estar a ≥ 12 h.
-- Un horario está libre si no hay eventos que se le traslapen (eventos de día completo bloquean el día; los marcados "Disponible" no bloquean). `capacidad` permite N citas simultáneas por sucursal.
+- Un horario está libre si no hay eventos que se le traslapen (eventos de día completo bloquean el día; los marcados "Disponible" no bloquean). `capacidad` permite N citas simultáneas por sucursal. `cabinas_extra` agrega cabinas donde solo caben servicios que no son láser (Coapa: 1 láser + 1 de otro servicio; regla en `_shared/cupo.ts`). Comida, juntas y bloqueos cierran todas las cabinas.
 - Al reagendar se antepone "🔁 REAGENDADA POR LA CLIENTA… (antes: fecha hora)" a la descripción del evento para que recepción lo vea.
 
 ## Puesta en marcha (una vez)
