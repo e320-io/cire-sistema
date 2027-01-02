@@ -27,6 +27,7 @@
 
 import { TIPOS, detectTipo, duracionServicio, precioVigente } from "./duraciones.ts";
 import { PLANTILLAS, type Plantilla } from "./plantillas.ts";
+import { citaEnGhl, type CitaGhl } from "./ghl.ts";
 
 const TZ = "America/Mexico_City";
 const OFFSET = "-06:00"; // México no tiene horario de verano desde 2022
@@ -295,6 +296,12 @@ async function mandarPlantilla(tel: string, p: Plantilla, vars: string[], imagen
 }
 const enSegundoPlano = (trabajo: Promise<unknown>) =>
   (globalThis as unknown as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime?.waitUntil?.(trabajo); // sigue después de responder
+/** Refleja la reserva en HighLevel (contacto, etiquetas, tarjetas). Va aparte: si falla, la cita ya quedó hecha. */
+function avisarGhl(c: CitaGhl) {
+  const token = env("GHL_TOKEN");
+  if (!token) return;
+  enSegundoPlano(citaEnGhl(token, c).catch((e) => console.error(`GHL no se actualizó (…${c.tel.slice(-4)}):`, (e as Error).message)));
+}
 function avisar(cfg: Cfg, p: Plantilla, vars: string[]) {
   const tels = cfg.avisos_tel ?? [];
   if (!tels.length || !env("WA_TOKEN") || !env("WA_PHONE_ID")) return; // sin destinatarios = no se manda nada
@@ -726,6 +733,9 @@ async function accion(b: Record<string, string>) {
         estatus: folio
           ? `Tu primera sesión ya está pagada (compra ${folio}).${especial ? " Tu horario es especial: te confirmaremos por este medio si podemos habilitarlo." : ""}`
           : valoracion ? "Esta valoración no tiene costo." : especial ? "Tu horario es especial: te confirmaremos por este medio si podemos habilitarlo." : "Tu anticipo está pendiente: envíanos tu comprobante para asegurar tu lugar." }, !valoracion); // la valoración no lleva indicaciones en imagen
+      avisarGhl({ slug: cfg.slug, nombre, tel, servicio, laser: !valoracion && sv.tipo === "laser", cuando: cuandoTxt(ini, fin),
+        estatus: [folio ? `💰 Pagada en la tienda en línea (folio ${folio}): no pedir anticipo` : valoracion ? "Valoración, sin anticipo" : "🧊 Pendiente de anticipo al reservar (el estado al día está en Google Calendar)",
+          especial ? `⚠️ Horario especial por aprobar: ${motivoEsp}` : ""].filter(Boolean).join("\n") });
       return { ok: true, especial, motivoEspecial: motivoEsp || null, fecha: b.fecha, hora: b.hora, horaFin: hm(fin), servicio, reservaId: Array.isArray(rsv) ? rsv[0]?.id ?? null : null, anticipo: folio ? null : infoAnticipo(cfg, sv.nombre), pagado: !!folio, folio, reagendarHoras: cfg.anticipacion_horas };
     }
 
