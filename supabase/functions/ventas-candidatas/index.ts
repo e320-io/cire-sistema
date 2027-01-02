@@ -111,6 +111,8 @@ Deno.serve(async (req) => {
         if (v) { await sb(`ventas_candidatas?id=eq.${c.id}`, { method: "PATCH", body: JSON.stringify({ estado: "agregada", venta_id: v.id }) }); yaAgregadas++; }
       }
     }
-    return json({ modo: dry ? "dry (no se escribió nada)" : "sincronizado", mes, candidatas: filas.length, por_sucursal: porSuc, ya_en_ventas: yaAgregadas, muestra: dry ? filas.slice(0, 12) : undefined });
+    let promovidas = 0;
+    if (!dry) { const r = await sb("rpc/promover_candidatas", { method: "POST", body: "{}" }); if (r.ok) promovidas = Number(await r.json()); }
+    return json({ modo: dry ? "dry (no se escribió nada)" : "sincronizado", promovidas, mes, candidatas: filas.length, por_sucursal: porSuc, ya_en_ventas: yaAgregadas, muestra: dry ? filas.slice(0, 12) : undefined });
   } catch (e) { console.error(e); return json({ error: String(e instanceof Error ? e.message : e).slice(0, 500) }, 500); }
 });
