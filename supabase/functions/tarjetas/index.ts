@@ -10,6 +10,7 @@
 //   hoy      { usuario, hash, sucursal }                 -> citas de HOY del calendario de la sucursal, ligadas a su tarjeta
 
 import { telDe, nombreDe } from "../_shared/calendario-clasificador.ts";
+import { cabe, delDia, horaDe, ocupadosDe, servicioOcupa, type Ocupa } from "../_shared/cupo.ts";
 import { estrellasDe, MIN_TICKET_PAQUETE, PREMIOS } from "../_shared/estrellas.ts";
 import { calcularFotos, fotosDe, MAX_POR_DIA, MAX_POR_SESION, META_FOTOS, PREMIO_FOTOS, sesionesElegibles, ZONAS_FOTO } from "../_shared/fotos.ts";
 import { duracionPaqueteLaser } from "../agenda-publica/duraciones.ts";
@@ -134,16 +135,16 @@ async function eventosFuturos(calId: string, desde: number, hasta: number): Prom
   return out;
 }
 // deno-lint-ignore no-explicit-any
-function huecos(cfg: any, evs: any[], durMin: number): Record<string, string[]> {
-  const ahora = Date.now(); const ocupados = evs.filter((e) => e.status !== "cancelled" && e.transparency !== "transparent").map(rango);
+function huecos(cfg: any, evs: any[], durMin: number, ocupa: Ocupa): Record<string, string[]> {
+  const ahora = Date.now(); const ocupados = ocupadosDe(cfg, evs.filter((e) => e.status !== "cancelled" && e.transparency !== "transparent" && rango(e)[1] > ahora), rango);
   const hoy = ymd(ahora); const dias: Record<string, string[]> = {};
   for (let i = 0; i < VENTANA; i++) {
     const dia = addDays(hoy, i); const h = cfg.horario?.[String(dow(dia))]; if (!h) continue;
-    const libres: string[] = [];
+    const libres: string[] = [], hoyOcupan = delDia(ocupados, inst(dia, 0));
     for (let t = toMin(h[0]); t + durMin <= toMin(h[1]); t += cfg.intervalo_min) {
       const s = inst(dia, t), e = s + durMin * 60_000; if (s < ahora + 3600e3) continue;
-      if (ocupados.filter(([a, b]) => a < e && b > s).length >= (cfg.capacidad ?? 1)) continue;
-      libres.push(hm(s));
+      if (!cabe(cfg, hoyOcupan, s, e, ocupa)) continue;
+      libres.push(horaDe(t));
     }
     if (libres.length) dias[dia] = libres;
   }
@@ -165,7 +166,7 @@ async function contextoSiguiente(b: Record<string, any>) {
   const { c, suc } = await clientaPorToken(b.token);
   if (!PILOTO.includes(c.sucursal)) falla("Esta función aún no está activa en esta sucursal.");
   if (b.sucursal !== c.sucursal) falla(`Esta clienta es de ${c.sucursal}. Inicia sesión con esa sucursal.`);
-  const cfg = (await rows(`agenda_sucursales?select=nombre,calendar_id,horario,intervalo_min,capacidad&nombre=eq.${enc(c.sucursal)}`))[0]; if (!cfg) falla("Sucursal sin agenda.");
+  const cfg = (await rows(`agenda_sucursales?select=nombre,calendar_id,horario,intervalo_min,capacidad,cabinas_extra&nombre=eq.${enc(c.sucursal)}`))[0]; if (!cfg) falla("Sucursal sin agenda.");
   const H = { Authorization: `Bearer ${await token()}` };
   const g = await fetch(`https://www.googleapis.com/calendar/v3/calendars/${enc(suc.calendar_id)}/events/${enc(String(b.eventoId ?? ""))}`, { headers: H }); const ev = await g.json();
   if (!g.ok || ev.status === "cancelled" || !ev.start?.dateTime) falla("No encontramos la cita de hoy en el calendario.");
@@ -182,7 +183,8 @@ async function contextoSiguiente(b: Record<string, any>) {
   const base = hoyS?.n ?? p.sellos + (/✅/.test(ev.summary ?? "") ? 0 : 1);
   const siguiente = base + 1;
   if (!suelta && p.total && !p.total_supuesto && siguiente > p.total) falla(`${p.nombre} ya está completo (${p.total} de ${p.total}). No hay siguiente sesión.`);
-  return { c, suc, cfg, ev, durMin, dia, p, siguiente, H, suelta };
+  const ocupa: Ocupa = suelta ? "laser" : servicioOcupa(p.nombre);
+  return { c, suc, cfg, ev, durMin, ocupa, dia, p, siguiente, H, suelta };
 }
 
 const sinAc = (t: string) => String(t ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -207,7 +209,7 @@ async function contextoClienta(b: Record<string, any>) {
   if (b.token && !c.publicada) await staff(b); // con el enlace de una tarjeta sin publicar solo sirve para probar con sesión de recepción
   if (!AGENDA_CLIENTA.includes(c.sucursal)) falla("Agendar desde tu tarjeta estará disponible pronto en tu sucursal.");
   if (!c.tel) falla("No encontramos tu celular en el calendario. Escríbenos por WhatsApp.");
-  const cfg = (await rows(`agenda_sucursales?select=nombre,calendar_id,horario,intervalo_min,capacidad&nombre=eq.${enc(c.sucursal)}`))[0]; if (!cfg) falla("Sucursal sin agenda.");
+  const cfg = (await rows(`agenda_sucursales?select=nombre,calendar_id,horario,intervalo_min,capacidad,cabinas_extra&nombre=eq.${enc(c.sucursal)}`))[0]; if (!cfg) falla("Sucursal sin agenda.");
   const ps = (await rows(`tarj_paquetes?select=nombre,estado,sellos,total,total_supuesto,tipo,mant,regalo,proxima,ultima,sesiones&clienta_id=eq.${c.id}&order=orden`)).filter(visible);
   // deno-lint-ignore no-explicit-any
   const opciones = ps.filter((p: any) => p.estado === "activo" && p.total && !p.total_supuesto && p.tipo === "laser" && !p.mant && !p.regalo && !p.proxima && p.sellos < p.total);
@@ -229,7 +231,7 @@ async function contextoClienta(b: Record<string, any>) {
   const durMin = duracionPaqueteLaser(p.nombre) ?? (ultima ? Math.max(15, Math.round((Date.parse(ultima.end.dateTime) - Date.parse(ultima.start.dateTime)) / 60000)) : 60);
   const desde = p.ultima ? addDays(String(p.ultima).slice(0, 10), minDias(c.sucursal)) : hoyMx();
   const minimo = desde > hoyMx() ? desde : hoyMx();
-  const todos = huecos(cfg, evs, durMin); const dias: Record<string, string[]> = {};
+  const todos = huecos(cfg, evs, durMin, "laser"); const dias: Record<string, string[]> = {};
   for (const [f, hs] of Object.entries(todos)) { if (f < minimo) continue; if (!c.estricta && dow(f) === 6) continue; dias[f] = hs; }
   // deno-lint-ignore no-explicit-any
   const hechas = (p.sesiones ?? []).filter((s: any) => !s.fut && !s.suelta && s.n != null).map((s: any) => s.n);
@@ -643,7 +645,7 @@ async function accion(b: Record<string, any>) {
       const yaTiene = x.suelta ? [] : evs.filter((e: any) => e.status !== "cancelled" && e.start?.dateTime && Date.parse(e.start.dateTime) > Date.now() + 2 * 3600e3 && ymd(Date.parse(e.start.dateTime)) !== x.dia && telDe(e.summary ?? "") === x.c.tel)
         // deno-lint-ignore no-explicit-any
         .map((e: any) => ({ fecha: ymd(Date.parse(e.start.dateTime)), hora: hm(Date.parse(e.start.dateTime)), titulo: String(e.summary ?? "").slice(0, 80) }));
-      return { paquete: x.p.nombre, siguiente: x.siguiente, total: x.p.total_supuesto ? null : x.p.total, duracionMin: x.durMin, minimo: x.suelta ? addDays(x.dia, 1) : addDays(x.dia, minDias(x.c.sucursal)), suelta: x.suelta, dias: huecos(x.cfg, evs, x.durMin), yaTiene };
+      return { paquete: x.p.nombre, siguiente: x.siguiente, total: x.p.total_supuesto ? null : x.p.total, duracionMin: x.durMin, minimo: x.suelta ? addDays(x.dia, 1) : addDays(x.dia, minDias(x.c.sucursal)), suelta: x.suelta, dias: huecos(x.cfg, evs, x.durMin, x.ocupa), yaTiene };
     }
 
     case "siguiente_agendar": {
@@ -654,7 +656,7 @@ async function accion(b: Record<string, any>) {
       const ya = evs.find((e: any) => e.status !== "cancelled" && e.start?.dateTime && Date.parse(e.start.dateTime) > Date.now() + 2 * 3600e3 && ymd(Date.parse(e.start.dateTime)) !== x.dia && telDe(e.summary ?? "") === x.c.tel);
       if (!x.suelta && ya && !b.forzar) falla(`Ya tiene una cita el ${ymd(Date.parse(ya.start.dateTime))} a las ${hm(Date.parse(ya.start.dateTime))}. Para cambiarla usa Reagendar.`);
       if (!x.suelta && b.fecha < addDays(x.dia, minDias(x.c.sucursal)) && !b.forzar) falla("Es antes de la espera mínima entre sesiones (4 semanas; Valle, 8). Confirma que quieres saltarlo.");
-      if (!huecos(x.cfg, evs, x.durMin)[b.fecha]?.includes(b.hora)) falla("Ese horario ya no está disponible. Elige otro.");
+      if (!huecos(x.cfg, evs, x.durMin, x.ocupa)[b.fecha]?.includes(b.hora)) falla("Ese horario ya no está disponible. Elige otro.");
       const ini = inst(b.fecha, toMin(b.hora)), fin = ini + x.durMin * 60_000;
       const nombreTel = String(x.ev.summary ?? "").replace(/\p{Extended_Pictographic}[\u{FE0F}\u{200D}]*/gu, "").replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").replace(/\s+/g, " ").trim();
       const zonasTxt = (Array.isArray(b.zonas) ? b.zonas : []).map((z: unknown) => String(z).trim().slice(0, 40)).filter(Boolean).slice(0, 8).join(" ").toUpperCase();
@@ -668,7 +670,7 @@ async function accion(b: Record<string, any>) {
       // si dos personas tomaron el mismo hueco a la vez, se queda la creada primero
       const tras = (await eventosFuturos(x.suc.calendar_id, ini, fin)).filter((e) => e.status !== "cancelled" && e.transparency !== "transparent" && e.start?.dateTime && rango(e)[0] < fin && rango(e)[1] > ini)
         .sort((p, q) => String(p.created).localeCompare(String(q.created)) || p.id.localeCompare(q.id));
-      if (tras.findIndex((e) => e.id === nuevo.id) >= (x.cfg.capacidad ?? 1)) {
+      if (!cabe(x.cfg, ocupadosDe(x.cfg, tras.slice(0, Math.max(0, tras.findIndex((e) => e.id === nuevo.id))), rango), ini, fin, x.ocupa)) {
         await fetch(`https://www.googleapis.com/calendar/v3/calendars/${enc(x.suc.calendar_id)}/events/${enc(nuevo.id)}?sendUpdates=none`, { method: "DELETE", headers: x.H }).catch(() => {});
         falla("Alguien más acaba de tomar ese horario. Elige otro.");
       }
@@ -703,7 +705,7 @@ async function accion(b: Record<string, any>) {
       const nuevo = await cr.json(); if (!cr.ok) { console.error(JSON.stringify(nuevo).slice(0, 300)); falla("No pudimos agendar. Intenta de nuevo o escríbenos por WhatsApp."); }
       const tras = (await eventosFuturos(x.suc.calendar_id, ini, fin)).filter((e) => e.status !== "cancelled" && e.transparency !== "transparent" && e.start?.dateTime && rango(e)[0] < fin && rango(e)[1] > ini)
         .sort((p, q) => String(p.created).localeCompare(String(q.created)) || p.id.localeCompare(q.id));
-      if (tras.findIndex((e) => e.id === nuevo.id) >= (x.cfg.capacidad ?? 1)) {
+      if (!cabe(x.cfg, ocupadosDe(x.cfg, tras.slice(0, Math.max(0, tras.findIndex((e) => e.id === nuevo.id))), rango), ini, fin, "laser")) {
         await fetch(`https://www.googleapis.com/calendar/v3/calendars/${enc(x.suc.calendar_id)}/events/${enc(nuevo.id)}?sendUpdates=none`, { method: "DELETE", headers: x.H }).catch(() => {});
         falla("Alguien más acaba de tomar ese horario. Elige otro.");
       }

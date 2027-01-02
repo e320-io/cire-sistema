@@ -18,6 +18,7 @@
 // Secretos: GOOGLE_SERVICE_ACCOUNT_JSON (el mismo de agenda-publica). SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY ya existen.
 
 import { detectTipo, duracionServicio, TIPOS } from "../agenda-publica/duraciones.ts";
+import { cabe, delDia, horaDe, ocupadosDe, servicioOcupa, type Ocupa } from "../_shared/cupo.ts";
 
 const TZ = "America/Mexico_City";
 const OFFSET = "-06:00";
@@ -121,32 +122,32 @@ async function listEvents(calId: string, desde: number, hasta: number): Promise<
 // ---------- Sucursales ----------
 type Cfg = {
   slug: string; nombre: string; calendar_id: string | null; horario: Record<string, [string, string]>;
-  intervalo_min: number; capacidad: number; dias_adelante: number;
+  intervalo_min: number; capacidad: number; cabinas_extra?: number; dias_adelante: number;
 };
 async function cfgPorNombre(nombre: string): Promise<Cfg> {
-  const todas = await rows("agenda_sucursales?select=slug,nombre,calendar_id,horario,intervalo_min,capacidad,dias_adelante&activa=eq.true");
+  const todas = await rows("agenda_sucursales?select=slug,nombre,calendar_id,horario,intervalo_min,capacidad,cabinas_extra,dias_adelante&activa=eq.true");
   const c = todas.find((x) => sinAcentos(x.nombre) === sinAcentos(String(nombre ?? "")));
   if (!c) falla("No encontramos esa sucursal en la agenda.");
   if (!c.calendar_id) falla(`${c.nombre} todavía no tiene su Google Calendar conectado; agenda la sesión directo en el calendario.`);
   return c as Cfg;
 }
 // Horarios libres para recepción: sin anticipación mínima (puede agendar para hoy mismo, más tarde).
-async function horariosLibres(cfg: Cfg, durMin: number): Promise<Record<string, string[]>> {
+async function horariosLibres(cfg: Cfg, durMin: number, ocupa: Ocupa): Promise<Record<string, string[]>> {
   const ahora = Date.now();
   const evs = await listEvents(cfg.calendar_id!, ahora, ahora + (cfg.dias_adelante + 2) * 864e5);
-  const ocupados = evs.filter((e) => e.status !== "cancelled" && e.transparency !== "transparent").map(rango);
+  const ocupados = ocupadosDe(cfg, evs.filter((e) => e.status !== "cancelled" && e.transparency !== "transparent"), rango);
   const hoy = ymd(ahora);
   const dias: Record<string, string[]> = {};
   for (let i = 0; i < cfg.dias_adelante; i++) {
     const dia = addDays(hoy, i);
     const h = cfg.horario?.[String(dow(dia))];
     if (!h) continue;
-    const libres: string[] = [];
+    const libres: string[] = [], hoyOcupan = delDia(ocupados, inst(dia, 0));
     for (let t = toMin(h[0]); t + durMin <= toMin(h[1]); t += cfg.intervalo_min) {
       const s = inst(dia, t), e = s + durMin * 60_000;
       if (s < ahora + 30 * 60_000) continue; // al menos 30 min adelante
-      if (ocupados.filter(([a, b]) => a < e && b > s).length >= cfg.capacidad) continue;
-      libres.push(hm(s));
+      if (!cabe(cfg, hoyOcupan, s, e, ocupa)) continue;
+      libres.push(horaDe(t));
     }
     if (libres.length) dias[dia] = libres;
   }
@@ -325,7 +326,7 @@ async function accion(b: Record<string, any>) {
       if (!p) falla("Paquete no encontrado.");
       const cfg = await cfgPorNombre(b.sucursal);
       const dur = await duracionDe(p.servicio);
-      return { duracionMin: dur, dias: await horariosLibres(cfg, dur) };
+      return { duracionMin: dur, dias: await horariosLibres(cfg, dur, servicioOcupa(p!.servicio)) };
     }
 
     case "agendar_siguiente": {
@@ -338,7 +339,7 @@ async function accion(b: Record<string, any>) {
       if (!tel) falla("La clienta no tiene celular registrado. Captúralo en su ficha para poder agendar (el celular va en el título del evento).");
       const cfg = await cfgPorNombre(b.sucursal);
       const dur = await duracionDe(p!.servicio);
-      const libres = await horariosLibres(cfg, dur);
+      const libres = await horariosLibres(cfg, dur, servicioOcupa(p!.servicio));
       if (!libres[b.fecha]?.includes(b.hora)) falla("Ese horario ya no está disponible. Elige otro.");
       const ini = inst(b.fecha, toMin(b.hora)), fin = ini + dur * 60_000;
       const sig = Math.min(p!.sesiones_usadas + 1, p!.total_sesiones);
@@ -358,7 +359,7 @@ async function accion(b: Record<string, any>) {
       const traslapan = (await listEvents(cfg.calendar_id!, ini, fin))
         .filter((e) => e.status !== "cancelled" && e.transparency !== "transparent" && e.start.dateTime && rango(e)[0] < fin && rango(e)[1] > ini)
         .sort((x, y) => String(x.created).localeCompare(String(y.created)) || x.id.localeCompare(y.id));
-      if (traslapan.findIndex((e) => e.id === ev.id) >= cfg.capacidad) {
+      if (!cabe(cfg, ocupadosDe(cfg, traslapan.slice(0, Math.max(0, traslapan.findIndex((e) => e.id === ev.id))), rango), ini, fin, servicioOcupa(p!.servicio))) {
         await gcal(cfg.calendar_id!, `/${enc(ev.id)}`, { method: "DELETE" }).catch(() => {});
         falla("Alguien más acaba de tomar ese horario. Elige otro.");
       }

@@ -28,6 +28,7 @@
 import { TIPOS, detectTipo, duracionServicio, precioVigente } from "./duraciones.ts";
 import { PLANTILLAS, type Plantilla } from "./plantillas.ts";
 import { citaEnGhl, type CitaGhl } from "./ghl.ts";
+import { cabe, delDia, eventoOcupa, horaDe, ocupadosDe, servicioOcupa, type Ocupa } from "../_shared/cupo.ts";
 
 const TZ = "America/Mexico_City";
 const OFFSET = "-06:00"; // México no tiene horario de verano desde 2022
@@ -94,7 +95,7 @@ const sb = (path: string, init: RequestInit = {}) =>
 
 type Cfg = {
   slug: string; nombre: string; calendar_id: string; horario: Record<string, [string, string]>;
-  horario_especial_min: number; intervalo_min: number; capacidad: number; anticipacion_horas: number; anticipacion_nueva_horas: number; dias_adelante: number;
+  horario_especial_min: number; intervalo_min: number; capacidad: number; cabinas_extra?: number; anticipacion_horas: number; anticipacion_nueva_horas: number; dias_adelante: number;
   direccion: string | null; maps_url: string | null; estacionamiento: boolean; modo_pruebas: boolean;
   avisos_tel: string[] | null; confirmar_clienta: boolean | null; tema: string; anticipo_concepto: string | null; maps_nombre: string | null; lat: number | null; lng: number | null; maps_embed: string | null;
   anticipo_monto: number; banco: string | null; beneficiario: string | null; cuenta: string | null; clabe: string | null;
@@ -240,12 +241,10 @@ type Disp = { dias: Record<string, string[]>; especiales: Record<string, string[
 /** Horarios libres por día. `dias` = dentro del horario de la sucursal. `especiales` = empiezan antes del cierre pero TERMINAN hasta holguraMin
  *  minutos DESPUÉS del cierre (solo si holguraMin > 0; requieren aprobación del equipo). No hay horarios especiales antes de abrir.
  *  `horarios` = [abre, cierra] de esos días. */
-async function disponibilidad(cfg: Cfg, durMin: number, ignorarId: string, anticipacionH = cfg.anticipacion_horas, holguraMin = 0): Promise<Disp> {
+async function disponibilidad(cfg: Cfg, durMin: number, ocupa: Ocupa, ignorarId: string, anticipacionH = cfg.anticipacion_horas, holguraMin = 0): Promise<Disp> {
   const ahora = Date.now();
   const evs = await listEvents(cfg.calendar_id, ahora, ahora + (cfg.dias_adelante + 2) * 864e5);
-  const ocupados = evs
-    .filter((e) => e.status !== "cancelled" && e.id !== ignorarId && e.transparency !== "transparent")
-    .map(rango);
+  const ocupados = ocupadosDe(cfg, evs.filter((e) => e.status !== "cancelled" && e.id !== ignorarId && e.transparency !== "transparent"), rango);
   const minInicio = ahora + anticipacionH * 3600e3;
   const hoy = ymd(ahora);
   const out: Disp = { dias: {}, especiales: {}, horarios: {} };
@@ -254,21 +253,21 @@ async function disponibilidad(cfg: Cfg, durMin: number, ignorarId: string, antic
     const h = cfg.horario?.[String(dow(dia))];
     if (!h) continue;
     const abre = toMin(h[0]), cierre = toMin(h[1]);
-    const libres: string[] = [], esp: string[] = [];
-    const libre = (t: number) => { const s = inst(dia, t), e = s + durMin * 60_000; return s >= minInicio && ocupados.filter(([a, b]) => a < e && b > s).length < cfg.capacidad; };
+    const libres: string[] = [], esp: string[] = [], hoyOcupan = delDia(ocupados, inst(dia, 0));
+    const libre = (t: number) => { const s = inst(dia, t), e = s + durMin * 60_000; return s >= minInicio && cabe(cfg, hoyOcupan, s, e, ocupa); };
     for (let t = abre; t < cierre; t += cfg.intervalo_min) {
       const fin = t + durMin, normal = fin <= cierre;
       if (!normal && fin > cierre + holguraMin) break; // se pasa demasiado del cierre (y las siguientes aún más)
       if (!libre(t)) continue;
-      (normal ? libres : esp).push(hm(inst(dia, t)));
+      (normal ? libres : esp).push(horaDe(t));
     }
     if (libres.length) out.dias[dia] = libres;
     if (esp.length) { out.especiales[dia] = esp; out.horarios[dia] = [h[0], h[1]]; }
   }
   return out;
 }
-async function horariosLibres(cfg: Cfg, durMin: number, ignorarId: string, anticipacionH = cfg.anticipacion_horas): Promise<Record<string, string[]>> {
-  return (await disponibilidad(cfg, durMin, ignorarId, anticipacionH, 0)).dias; // reagendar: sin horarios especiales
+async function horariosLibres(cfg: Cfg, durMin: number, ocupa: Ocupa, ignorarId: string, anticipacionH = cfg.anticipacion_horas): Promise<Record<string, string[]>> {
+  return (await disponibilidad(cfg, durMin, ocupa, ignorarId, anticipacionH, 0)).dias; // reagendar: sin horarios especiales
 }
 const h12 = (hhmm: string) => { const [h, m] = hhmm.split(":").map(Number); return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h >= 12 ? "pm" : "am"}`; };
 
@@ -346,6 +345,9 @@ const fila = (r: Record<string, unknown>): Servicio => {
   };
 };
 const VALORACION: Servicio = { id: "valoracion", nombre: "Valoración", categoria: "Empieza aquí", precio: 0, duracionMin: TIPOS.valoracion.duracion, tipo: "valoracion", incluye: null };
+/** Cabina que usa una cita nueva: si algo de lo que lleva es láser, la de láser. La valoración va en la otra. */
+const ocupaNueva = (sv: Servicio, extras: Servicio[]): Ocupa =>
+  [sv, ...extras].every((x) => x.tipo === "valoracion" || (x.tipo !== "laser" && servicioOcupa(x.nombre) === "otro")) ? "otro" : "laser";
 const aplica = (r: Record<string, unknown>, cfg: Cfg) => !Array.isArray(r.sucursales) || r.sucursales.some((x) => sinAcentos(String(x)) === sinAcentos(cfg.nombre));
 const COLS = "id,nombre,categoria,precio,precio_promo,promo_hasta,duracion_min,sucursales,orden,incluye";
 
@@ -463,7 +465,9 @@ async function armarPaquete(b: Record<string, unknown>) {
   const precioCalc = base.sv.precio + extras.reduce((a, e) => a + e.sv.precio, 0);
   const precioManual = b.precio === "" || b.precio == null ? NaN : Number(b.precio);
   const precio = Number.isFinite(precioManual) && precioManual >= 0 && precioManual <= 200000 ? Math.round(precioManual) : precioCalc;
-  return { sv: base.sv, extras, aplica: [base, ...extras].map((x) => x.sucursales), duracionMin, precio, durCalc, precioCalc };
+  // Si algo del paquete es láser, la cita ocupa la cabina de láser.
+  const ocupa: Ocupa = ocupaNueva(base.sv, extras.map((x) => x.sv));
+  return { sv: base.sv, extras, ocupa, aplica: [base, ...extras].map((x) => x.sucursales), duracionMin, precio, durCalc, precioCalc };
 }
 async function equipoAgenda(b: Record<string, unknown>) {
   const usuario = await staff(b);
@@ -492,7 +496,7 @@ async function equipoAgenda(b: Record<string, unknown>) {
       const cfgs = (Array.isArray(rows) ? rows as Cfg[] : []).filter((c) => (!slugs.length || slugs.includes(c.slug)) && paq.aplica.every((a) => aplicaA(a, c)));
       const sucursales = await Promise.all(cfgs.map(async (c) => {
         try {
-          const d = await disponibilidad(c, paq.duracionMin, "", 0, c.horario_especial_min ?? 0);
+          const d = await disponibilidad(c, paq.duracionMin, paq.ocupa, "", 0, c.horario_especial_min ?? 0);
           return { slug: c.slug, nombre: c.nombre, dias: d.dias, especiales: d.especiales, horarios: d.horarios };
         } catch (e) { console.error(`equipo_disponibilidad ${c.slug}:`, e); return { slug: c.slug, nombre: c.nombre, dias: {}, especiales: {}, horarios: {}, error: "No pude leer su calendario." }; }
       }));
@@ -512,7 +516,7 @@ async function equipoAgenda(b: Record<string, unknown>) {
       const anticipado = b.anticipo === true || b.anticipo === "true";
       const valoracion = paq.sv.id === "valoracion" && !paq.extras.length;
 
-      const disp = await disponibilidad(cfg, paq.duracionMin, "", 0, cfg.horario_especial_min ?? 0);
+      const disp = await disponibilidad(cfg, paq.duracionMin, paq.ocupa, "", 0, cfg.horario_especial_min ?? 0);
       const normalOk = !!disp.dias[fecha]?.includes(hora);
       const especial = !normalOk && !!disp.especiales[fecha]?.includes(hora);
       if (!normalOk && !especial) falla("Ese horario ya no está disponible. Busca otro.");
@@ -541,7 +545,7 @@ async function equipoAgenda(b: Record<string, unknown>) {
       const traslapan = (await listEvents(cfg.calendar_id, ini, fin))
         .filter((e) => e.status !== "cancelled" && e.transparency !== "transparent" && e.start.dateTime && rango(e)[0] < fin && rango(e)[1] > ini)
         .sort((x, y) => String((x as Ev & { created?: string }).created).localeCompare(String((y as Ev & { created?: string }).created)) || x.id.localeCompare(y.id));
-      if (traslapan.findIndex((e) => e.id === ev.id) >= cfg.capacidad) {
+      if (!cabe(cfg, ocupadosDe(cfg, traslapan.slice(0, Math.max(0, traslapan.findIndex((e) => e.id === ev.id))), rango), ini, fin, paq.ocupa)) {
         await gcal(cfg.calendar_id, `/${encodeURIComponent(ev.id)}`, { method: "DELETE" }).catch(() => {});
         falla("Alguien acaba de tomar ese horario. Busca otro.");
       }
@@ -591,7 +595,7 @@ async function accion(b: Record<string, string>) {
       const [ini, fin] = rango(e);
       const durMin = Math.round((fin - ini) / 60_000);
       const { minimo, ultima } = await minimoReagendar(cfg, e, tel10(b.telefono));
-      const dias = soloDesde(await horariosLibres(cfg, durMin, e.id, eq ? 0 : cfg.anticipacion_horas), minimo);
+      const dias = soloDesde(await horariosLibres(cfg, durMin, eventoOcupa(e), e.id, eq ? 0 : cfg.anticipacion_horas), minimo);
       return { duracionMin: durMin, dias, minimo, ultima, semanas: cfg.nombre === "Valle" ? 8 : 4 };
     }
 
@@ -603,7 +607,7 @@ async function accion(b: Record<string, string>) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(b.fecha) || !/^\d{2}:\d{2}$/.test(b.hora)) falla("Horario inválido.");
       const { minimo } = await minimoReagendar(cfg, e, tel10(b.telefono));
       if (minimo && b.fecha < minimo) falla(`Deben pasar al menos ${cfg.nombre === "Valle" ? 8 : 4} semanas desde la última sesión: la primera fecha disponible es el ${fechaCorta(minimo)}.`);
-      const libres = await horariosLibres(cfg, durMin, e.id, eq ? 0 : cfg.anticipacion_horas);
+      const libres = await horariosLibres(cfg, durMin, eventoOcupa(e), e.id, eq ? 0 : cfg.anticipacion_horas);
       if (!libres[b.fecha]?.includes(b.hora)) falla("Ese horario ya no está disponible. Elige otro.");
 
       const nuevoIni = inst(b.fecha, toMin(b.hora)), nuevoFin = nuevoIni + durMin * 60_000;
@@ -650,7 +654,7 @@ async function accion(b: Record<string, string>) {
       // extraIds: zonas de regalo de una compra en línea, que van en la misma cita (solo suman tiempo; ver "agendar").
       const extras = await extrasPorIds(cfg, (b as unknown as { extraIds?: unknown }).extraIds);
       const durMin = sv.duracionMin + extras.reduce((a, e) => a + e.duracionMin, 0);
-      const d = await disponibilidad(cfg, durMin, "", cfg.anticipacion_nueva_horas, cfg.horario_especial_min ?? 0);
+      const d = await disponibilidad(cfg, durMin, ocupaNueva(sv, extras), "", cfg.anticipacion_nueva_horas, cfg.horario_especial_min ?? 0);
       return { duracionMin: durMin, dias: d.dias, especiales: d.especiales, horarios: d.horarios };
     }
 
@@ -683,7 +687,7 @@ async function accion(b: Record<string, string>) {
         if (ya) { const [i] = rango(ya); falla(`Ya tienes una cita agendada el ${ymd(i)} a las ${hm(i)}. Si quieres cambiarla usa «Reagendar mi cita».`); }
       }
 
-      const disp = await disponibilidad(cfg, durMin, "", cfg.anticipacion_nueva_horas, cfg.horario_especial_min ?? 0);
+      const disp = await disponibilidad(cfg, durMin, ocupaNueva(sv, extras), "", cfg.anticipacion_nueva_horas, cfg.horario_especial_min ?? 0);
       const normalOk = !!disp.dias[b.fecha]?.includes(b.hora);
       const especial = !normalOk && !!disp.especiales[b.fecha]?.includes(b.hora); // empieza antes del cierre pero termina después: requiere aprobación
       if (!normalOk && !especial) falla("Ese horario ya no está disponible. Elige otro.");
@@ -721,7 +725,7 @@ async function accion(b: Record<string, string>) {
       const traslapan = (await listEvents(cfg.calendar_id, ini, fin))
         .filter((e) => e.status !== "cancelled" && e.transparency !== "transparent" && e.start.dateTime && rango(e)[0] < fin && rango(e)[1] > ini)
         .sort((x, y) => String((x as Ev & { created?: string }).created).localeCompare(String((y as Ev & { created?: string }).created)) || x.id.localeCompare(y.id));
-      if (traslapan.findIndex((e) => e.id === ev.id) >= cfg.capacidad) {
+      if (!cabe(cfg, ocupadosDe(cfg, traslapan.slice(0, Math.max(0, traslapan.findIndex((e) => e.id === ev.id))), rango), ini, fin, ocupaNueva(sv, extras))) {
         await gcal(cfg.calendar_id, `/${encodeURIComponent(ev.id)}`, { method: "DELETE" }).catch(() => {});
         falla("Alguien más acaba de tomar ese horario. Elige otro.");
       }
